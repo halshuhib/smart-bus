@@ -239,7 +239,12 @@ catch(e){ state = seedState(); }
 // العنوان الوطني المختصر (سبل SPL): 4 حروف لاتينية ثم 4 أرقام، مثال RRRD2929.
 // الربط الفعلي بواجهة سبل يحتاج مفتاح API مدفوعاً، لذا يُدخل ويُحفظ ويُتحقق من صيغته فقط،
 // وتُحدد الإحداثيات من الخريطة أو موقع الجهاز.
-function normalizeSplShortAddress(v){ return String(v||"").trim().toUpperCase().replace(/[\s-]/g,""); }
+function normalizeSplShortAddress(v){
+  return String(v||"").trim().toUpperCase()
+    .replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d))
+    .replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d))
+    .replace(/[\s\-_.]/g,"");
+}
 function isValidSplShortAddress(v){ return /^[A-Z]{4}\d{4}$/.test(normalizeSplShortAddress(v)); }
 function isValidNationalId(v){ return /^\d{10}$/.test(String(v||"").trim()); }
 function activeAddresses(profile){ return activeOnly(profile?profile.addresses:[]); }
@@ -281,6 +286,91 @@ function buildParentProfilesFromStudents(tenants, existing){
   });
   return profiles;
 }
+
+/* ---------- قائمة مرجعية لمدارس المنطقة الشرقية (بنين وبنات) ----------
+   أسماء حقيقية جُمعت من منشورات رسمية/صحفية عن تعميمات وزارة التعليم ومؤشرات
+   هيئة تقويم التعليم والتدريب لتعليم الأحساء (2023-2024). ليست حصراً رسمياً
+   كاملاً لمدارس المنطقة (لا مصدر رسمي شامل قابل للتنزيل)، وهي قابلة للإضافة
+   والتعديل من المشترك. الإحداثيات تقريبية على مستوى المدينة لا موقع المدرسة الدقيق. */
+const EASTERN_CITY_COORDS={"القطيف":[26.563,50.010],"الخبر":[26.217,50.197],"الدمام":[26.434,50.103],
+  "الجبيل":[27.004,49.659],"الخفجي":[28.432,48.510],"رأس تنورة":[26.644,50.160],
+  "الظهران":[26.236,50.039],"بقيق":[25.934,49.671],"الأحساء":[25.383,49.586]};
+const EASTERN_REFERENCE_SCHOOLS_RAW=[["الجش الثانوية", "القطيف", "بنين", "ثانوي"], ["الخطيب البغدادي الثانوية", "القطيف", "بنين", "ثانوي"], ["النجاح الثانوية", "القطيف", "بنين", "ثانوي"], ["صفوى الثانوية", "القطيف", "بنين", "ثانوي"], ["مجمع ابن القيم الثانوي", "القطيف", "بنين", "ثانوي"], ["الملاحة الثانوية", "القطيف", "بنين", "ثانوي"], ["الجارودية الثانوية", "القطيف", "بنين", "ثانوي"], ["الثانوية الثالثة بالقطيف", "القطيف", "بنات", "ثانوي"], ["الثانوية الرابعة بالقطيف", "القطيف", "بنات", "ثانوي"], ["الثانوية السادسة بالقطيف", "القطيف", "بنات", "ثانوي"], ["الثانوية الثامنة بالقطيف", "القطيف", "بنات", "ثانوي"], ["الثانوية الأولى بصفوى", "القطيف", "بنات", "ثانوي"], ["الثانوية الثالثة بالخبر", "الخبر", "بنات", "ثانوي"], ["الثانوية السابعة بالخبر", "الخبر", "بنات", "ثانوي"], ["الثانوية الثامنة بالخبر", "الخبر", "بنات", "ثانوي"], ["الثانوية التاسعة بالخبر", "الخبر", "بنات", "ثانوي"], ["الثانوية الأولى بالثقبة", "الخبر", "بنات", "ثانوي"], ["الثانوية الثانية بالثقبة", "الخبر", "بنات", "ثانوي"], ["الثانوية الأولى بالظهران", "الخبر", "بنات", "ثانوي"], ["ثانوية أم المؤمنين حفصة", "الخبر", "بنات", "ثانوي"], ["الثقبة الثانوية", "الخبر", "بنين", "ثانوي"], ["الكسائي الثانوية", "الخبر", "بنين", "ثانوي"], ["اليعقوبي الثانوية", "الخبر", "بنين", "ثانوي"], ["الثانوية التاسعة بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الحادية عشر بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الخامسة عشر بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية السادسة عشر بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الحادية والعشرون بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية السابعة والعشرون بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الثامنة والعشرون بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الثلاثون بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الواحد والثلاثون بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الثالثة والثلاثون بالدمام", "الدمام", "بنات", "ثانوي"], ["ثانوية الشفاء بنت عبدالله بالدمام", "الدمام", "بنات", "ثانوي"], ["ثانوية أم سلمة بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الرابعة بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الخامسة بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الثامنة بالدمام", "الدمام", "بنات", "ثانوي"], ["ثانوية ثناء الجعفري بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية الخامسة والعشرون بالدمام", "الدمام", "بنات", "ثانوي"], ["الثانوية التاسعة والعشرون بالدمام", "الدمام", "بنات", "ثانوي"], ["أبو سفيان ابن الحارث الثانوية", "الدمام", "بنين", "ثانوي"], ["الجهاد الثانوية", "الدمام", "بنين", "ثانوي"], ["يزيد بن عبدالملك الثانوية", "الدمام", "بنين", "ثانوي"], ["محمد بن سعود الثانوية", "الدمام", "بنين", "ثانوي"], ["عبدالله بن الزبير الثانوية", "الدمام", "بنين", "ثانوي"], ["الدمام الثانوية", "الدمام", "بنين", "ثانوي"], ["الشاطئ الثانوية", "الدمام", "بنين", "ثانوي"], ["مكة الثانوية", "الدمام", "بنين", "ثانوي"], ["الشيخ محمد بن عثيمين الثانوية", "الدمام", "بنين", "ثانوي"], ["الثانوية الثانية بالجبيل", "الجبيل", "بنات", "ثانوي"], ["الثانوية الرابعة بالجبيل", "الجبيل", "بنات", "ثانوي"], ["الثانوية الخامسة بالجبيل", "الجبيل", "بنات", "ثانوي"], ["الثانوية السادسة بالجبيل", "الجبيل", "بنات", "ثانوي"], ["ثانوية فاطمة بنت المنذر بالجبيل", "الجبيل", "بنات", "ثانوي"], ["ثانوية الأبناء بالجبيل", "الجبيل", "بنات", "ثانوي"], ["الملك فهد الثانوية بالجبيل", "الجبيل", "بنين", "ثانوي"], ["ابن عقيل الثانوية", "الجبيل", "بنين", "ثانوي"], ["الثانوية الرابعة بالخفجي", "الخفجي", "بنات", "ثانوي"], ["رأس تنورة الثانوية", "رأس تنورة", "بنين", "ثانوي"], ["رحيمة الثانوية", "رأس تنورة", "بنين", "ثانوي"], ["الظهران الثانوية", "الظهران", "بنين", "ثانوي"], ["قاعدة الملك عبدالعزيز الثانوية", "الظهران", "بنين", "ثانوي"], ["بقيق الثانوية", "بقيق", "بنين", "ثانوي"], ["ثانوية طارق بن زياد", "الأحساء", "بنين", "ثانوي"], ["ثانوية عبدالله بن سلام", "الأحساء", "بنين", "ثانوي"], ["ثانوية الفيصلية", "الأحساء", "بنين", "ثانوي"], ["الإمام جعفر الصادق الثانوية", "الأحساء", "بنين", "ثانوي"], ["ثانوية الرميلة", "الأحساء", "بنين", "ثانوي"], ["ثانوية أبي بن كعب لتحفيظ القرآن الكريم", "الأحساء", "بنين", "ثانوي"], ["ثانوية الإمام خلاد لتحفيظ القرآن", "الأحساء", "بنين", "ثانوي"], ["ثانوية الإمام الطحاوي", "الأحساء", "بنين", "ثانوي"], ["ثانوية الجفر", "الأحساء", "بنين", "ثانوي"], ["ثانوية حفصة بنت عمر لتحفيظ القرآن الكريم", "الأحساء", "بنات", "ثانوي"], ["ثانوية تحفيظ القرآن الأولى بالهفوف", "الأحساء", "بنات", "ثانوي"], ["ثانوية تحفيظ القرآن بالمبرز", "الأحساء", "بنات", "ثانوي"], ["ثانوية أسماء بنت أبي بكر", "الأحساء", "بنات", "ثانوي"], ["الثانوية الثامنة بالمبرز", "الأحساء", "بنات", "ثانوي"], ["الثانوية الثانية عشر بالهفوف", "الأحساء", "بنات", "ثانوي"], ["الثانوية الأولى بالمنصورة", "الأحساء", "بنات", "ثانوي"], ["الثانوية الأولى بالرميلة", "الأحساء", "بنات", "ثانوي"], ["مدرسة الشيخ محمد بن صالح العثيمين الابتدائية", "الأحساء", "بنين", "ابتدائي"], ["مدرسة زيد بن حارثة المتوسطة", "الأحساء", "بنين", "متوسط"], ["مدرسة الإمام البزي المتوسطة لتحفيظ القرآن الكريم", "الأحساء", "بنين", "متوسط"], ["مدرسة فاطمة بنت الخطاب الابتدائية", "الأحساء", "بنات", "ابتدائي"], ["مدرسة الخنساء المتوسطة", "الأحساء", "بنات", "متوسط"], ["مدرسة آمنة بنت الأرقم الثانوية", "الأحساء", "بنات", "ثانوي"]];
+const EASTERN_REFERENCE_SCHOOLS=EASTERN_REFERENCE_SCHOOLS_RAW.map((r,i)=>({
+  refId:"ep"+String(i+1).padStart(3,"0"),name:r[0],city:r[1],gender:r[2],stage:r[3],
+  lat:(EASTERN_CITY_COORDS[r[1]]||[])[0]??null,lng:(EASTERN_CITY_COORDS[r[1]]||[])[1]??null}));
+function normalizeSchoolName(v){ return String(v||"").trim().replace(/\s+/g," ").replace(/[إأآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي"); }
+function referenceSchoolById(refId){ return EASTERN_REFERENCE_SCHOOLS.find(x=>x.refId===refId)||null; }
+function referenceSchoolByName(name){ const n=normalizeSchoolName(name);
+  return EASTERN_REFERENCE_SCHOOLS.find(x=>normalizeSchoolName(x.name)===n)||null; }
+function schoolMatchesReference(school,ref){
+  return !!school && !!ref && (school.refId===ref.refId || normalizeSchoolName(school.name)===normalizeSchoolName(ref.name));
+}
+function companiesServingSchool(ref){
+  const out=[];
+  activeOnly(state.tenants).forEach(t=>activeOnly(t.schools).forEach(school=>{
+    if(schoolMatchesReference(school,ref)) out.push({tenant:t,school,monthlyFee:parseFloat(school.monthlyFee)||0});
+  }));
+  return out.sort((a,b)=>a.monthlyFee-b.monthlyFee);
+}
+function nearbyReferenceSchools(profile,radiusKm){
+  const def=profile?defaultAddress(profile):null;
+  if(!hasCoords(def)) return {origin:null,list:[]};
+  const r=parseFloat(radiusKm)||5;
+  const list=EASTERN_REFERENCE_SCHOOLS.filter(x=>hasCoords(x))
+    .map(x=>Object.assign({},x,{distanceKm:haversine(finiteCoord(def.lat),finiteCoord(def.lng),x.lat,x.lng)}))
+    .filter(x=>x.distanceKm<=r).sort((a,b)=>a.distanceKm-b.distanceKm);
+  return {origin:def,list};
+}
+let parentRadiusKm=5, parentSelectedRefId="", parentSelectedTenantId="";
+let catalogQuery="", catalogCity="", catalogGender="", catalogStage="";
+function referenceSchoolsPanel(t){
+  const cities=[...new Set(EASTERN_REFERENCE_SCHOOLS.map(x=>x.city))];
+  const q=normalizeSchoolName(catalogQuery);
+  const list=EASTERN_REFERENCE_SCHOOLS.filter(x=>
+    (!q||normalizeSchoolName(x.name).includes(q)) &&
+    (!catalogCity||x.city===catalogCity) && (!catalogGender||x.gender===catalogGender) &&
+    (!catalogStage||x.stage===catalogStage));
+  return `<div class="card">
+    <h3 class="font-black text-white mb-1">مدارس المنطقة الشرقية المرجعية — بنين وبنات (${EASTERN_REFERENCE_SCHOOLS.length} مدرسة)</h3>
+    <p class="text-xs text-slate-400 mb-3">قائمة مرجعية بأسماء حقيقية من منشورات وزارة التعليم وهيئة تقويم التعليم، وليست حصراً رسمياً كاملاً لمدارس المنطقة؛ قابلة للإضافة والتعديل، وإحداثياتها تقريبية على مستوى المدينة. فعّل أي مدرسة تخدمها وحدّد سعر اشتراكك الشهري ليظهر لأولياء الأمور عند اختيارهم المدرسة.</p>
+    <div class="grid sm:grid-cols-4 gap-2 mb-3">
+      <input id="catalogQuery" class="inp" placeholder="ابحث باسم المدرسة…" value="${esc(catalogQuery)}">
+      <select id="catalogCity" class="inp"><option value="">كل المدن</option>${cities.map(c=>`<option ${c===catalogCity?"selected":""}>${esc(c)}</option>`).join("")}</select>
+      <select id="catalogGender" class="inp"><option value="">بنين وبنات</option>${["بنين","بنات"].map(c=>`<option ${c===catalogGender?"selected":""}>${c}</option>`).join("")}</select>
+      <select id="catalogStage" class="inp"><option value="">كل المراحل</option>${["ابتدائي","متوسط","ثانوي"].map(c=>`<option ${c===catalogStage?"selected":""}>${c}</option>`).join("")}</select>
+    </div>
+    <button class="btn2 !py-1 text-sm mb-3" onclick="applyCatalogFilters()">بحث وتصفية</button>
+    <span class="text-xs text-slate-400">المعروض: ${list.length}</span>
+    <div class="space-y-1 max-h-96 overflow-y-auto">
+    ${list.map(x=>{ const mine=activeOnly(t.schools).find(s=>schoolMatchesReference(s,x));
+      return `<div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+        <span><b class="text-white">${esc(x.name)}</b>
+        <span class="block text-xs text-slate-400">${esc(x.city)} · ${esc(x.gender)} · ${esc(x.stage)}</span></span>
+        ${mine?`<span class="text-emerald-300 text-xs font-bold">مفعّلة لديك — ${money(mine.monthlyFee)} ر.س شهرياً</span>`
+        :`<span class="flex items-center gap-2"><input id="fee-${x.refId}" type="number" min="0" value="350" class="inp !w-24 !py-1" aria-label="السعر الشهري">
+          <button class="btn !py-1 text-xs" onclick="activateReferenceSchool('${x.refId}')">تفعيل لخدمتي</button></span>`}
+      </div>`;}).join("")||'<p class="text-slate-500 text-sm">لا مدارس مطابقة؛ غيّر البحث أو التصفية.</p>'}
+    </div></div>`;
+}
+function applyCatalogFilters(){
+  catalogQuery=(document.getElementById("catalogQuery")||{}).value||"";
+  catalogCity=(document.getElementById("catalogCity")||{}).value||"";
+  catalogGender=(document.getElementById("catalogGender")||{}).value||"";
+  catalogStage=(document.getElementById("catalogStage")||{}).value||"";
+  render();
+}
+function activateReferenceSchool(refId){
+  const t=tenant(), ref=referenceSchoolById(refId); if(!t||!ref) return;
+  if(activeOnly(t.schools).some(s=>schoolMatchesReference(s,ref))){ alert("هذه المدرسة مفعّلة لديك أصلاً."); return; }
+  if(!limitCheck(t,"schools")) return;
+  const fee=parseFloat((document.getElementById("fee-"+refId)||{}).value)||0;
+  t.schools.push({id:uid("s"),refId:ref.refId,name:ref.name,city:ref.city,gender:ref.gender,stage:ref.stage,
+    lat:ref.lat,lng:ref.lng,monthlyFee:fee});
+  save(); render();
+  alert("فُعّلت «"+ref.name+"» في خدمتك بسعر "+money(fee)+" ر.س شهرياً، وستظهر لأولياء الأمور القريبين عند اختيارهم المدرسة. عدّل إحداثياتها الدقيقة من زر تعديل إن لزم.");
+}
+
 function normalizeState(){
   state.settings = Object.assign({schoolYearStart:"2026-08-23",schoolYearEnd:"2027-06-30",extraAdFee:100}, state.settings||{});
   state.plans=state.plans||[]; state.tenants=state.tenants||[]; state.ads=state.ads||[]; state.subscriptions=state.subscriptions||[];
@@ -302,6 +392,8 @@ function normalizeState(){
       s.nationalId=s.nationalId||""; s.firstName=s.firstName||String(s.name||"").trim().split(/\s+/)[0]||"";
       s.parentProfileId=s.parentProfileId||""; s.addressId=s.addressId||""; s.splShortAddress=s.splShortAddress||""; });
     (t.drivers||[]).forEach(d=>{ d.photoUrl=d.photoUrl||""; d.status=d.status||"نشط"; });
+    (t.schools||[]).forEach(sc=>{ sc.city=sc.city||""; sc.gender=sc.gender||""; sc.stage=sc.stage||"";
+      if(!sc.refId){ const ref=referenceSchoolByName(sc.name); if(ref) sc.refId=ref.refId; } });
   });
   state.parentProfiles=buildParentProfilesFromStudents(state.tenants, state.parentProfiles||[]);
 }
@@ -967,7 +1059,8 @@ function viewTenant(){
     ${activeOnly(t.schools).map(s=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
       <span class="font-bold text-white">${esc(s.name)}</span><span>رسوم شهرية ${money(s.monthlyFee)} ر.س</span>
       <span>${approvedStudents(t).filter(x=>x.schoolId===s.id).length} طالب معتمد</span>
-      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editSchool('${s.id}')">تعديل</button>${archiveBtn("school",s.id,t.id)}</span></div>`).join("")||'<p class="text-slate-500">لا مدارس نشطة بعد.</p>'}</div>`;
+      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editSchool('${s.id}')">تعديل</button>${archiveBtn("school",s.id,t.id)}</span></div>`).join("")||'<p class="text-slate-500">لا مدارس نشطة بعد.</p>'}</div>
+    ${referenceSchoolsPanel(t)}`;
   if(tenantTab==="buses") body=`<div class="card"><div class="flex flex-wrap justify-between gap-2 mb-3"><h3 class="font-black text-white">الباصات</h3>
     <button class="btn" onclick="editBus()">+ باص</button></div>
     ${activeOnly(t.buses).map(b=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
@@ -1387,7 +1480,12 @@ function currentParentProfile(t){
     if(byEmail) return byEmail;
   }
   const phone=localStorage.getItem("smartBusParentPhone")||"0551112233";
-  return profiles.find(x=>x.phone===phone) || null;
+  const byPhone=profiles.find(x=>x.phone===phone); if(byPhone) return byPhone;
+  // ملف ولي الأمر واحد عبر الشركات: يُستخدم لاختيار الشركة والمدرسة القريبة قبل الاشتراك بأي شركة
+  const all=(state.parentProfiles||[]).filter(x=>isActive(x));
+  if(currentUser && currentUser.parentProfileId){ const byId=all.find(x=>x.id===currentUser.parentProfileId); if(byId) return byId; }
+  if(currentUser && currentUser.email){ const byEmail=all.find(x=>x.email && x.email.toLowerCase()===currentUser.email.toLowerCase()); if(byEmail) return byEmail; }
+  return all.find(x=>x.phone===phone) || null;
 }
 function parentKids(t,profile){
   const match=s=>profile && (s.parentProfileId===profile.id ||
@@ -1435,13 +1533,55 @@ function viewParent(){
     <button class="btn" onclick="localStorage.setItem('smartBusParentPhone',document.getElementById('parentPhone').value.trim());render()">عرض أبنائي</button></div>
     <p class="text-xs text-slate-500 mt-2">إنتاجياً يدخل ولي الأمر بحساب بريد وكلمة مرور ويرى أبناءه فقط بقواعد Firestore، وتُؤخذ بياناته من حسابه.</p>
   </div>`;
+  const nearby=profile?nearbyReferenceSchools(profile,parentRadiusKm):{origin:null,list:[]};
+  const selectedRef=referenceSchoolById(parentSelectedRefId);
+  const serving=selectedRef?companiesServingSchool(selectedRef):[];
+  if(parentSelectedTenantId && !serving.some(x=>x.tenant.id===parentSelectedTenantId)) parentSelectedTenantId="";
+  const chosen=serving.find(x=>x.tenant.id===parentSelectedTenantId)||null;
+  const nearbyHtml = !profile ? "" : `<div class="mb-4">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+      <h4 class="font-black text-white">١) اختر مدرسة ابنك القريبة منك</h4>
+      <label class="text-xs text-slate-400">نطاق البحث
+        <select class="inp !w-auto !py-1" onchange="parentRadiusKm=parseFloat(this.value)||5;render()">
+          ${[5,10,25,100].map(r=>`<option value="${r}" ${parentRadiusKm===r?"selected":""}>قطر ${r} كم</option>`).join("")}
+        </select></label>
+    </div>
+    ${!nearby.origin?'<p class="text-sm text-amber-300">حدّد عنوان بيتك الافتراضي على الخريطة أولاً من «تعديل بياناتي وعناويني» لتظهر المدارس القريبة منك بحدود قطر 5 كم.</p>'
+    : nearby.list.length?`<div class="space-y-1 max-h-72 overflow-y-auto">${nearby.list.map(x=>{
+        const comps=companiesServingSchool(x);
+        return `<div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+          <span><b class="text-white">${esc(x.name)}</b>
+          <span class="block text-xs text-slate-400">${esc(x.city)} · ${esc(x.gender)} · ${esc(x.stage)} · على بعد ${x.distanceKm.toFixed(1)} كم تقريباً</span></span>
+          <span class="flex items-center gap-2">
+            <span class="text-xs ${comps.length?"text-emerald-300":"text-slate-500"}">${comps.length?comps.length+" شركة تخدمها — من "+money(comps[0].monthlyFee)+" ر.س شهرياً":"لا شركة تخدمها بعد"}</span>
+            <button type="button" class="${parentSelectedRefId===x.refId?"btn":"btn2"} !py-1 text-xs" onclick="parentSelectedRefId='${x.refId}';parentSelectedTenantId='';render()">${parentSelectedRefId===x.refId?"✓ مختارة":"اختيار المدرسة"}</button>
+          </span></div>`;}).join("")}</div>`
+    :`<p class="text-sm text-amber-300">لا مدارس مرجعية بحدود قطر ${parentRadiusKm} كم من عنوانك الافتراضي؛ تأكد من دقة دبوس عنوانك أو وسّع نطاق البحث أعلاه.</p>`}
+    <p class="text-[11px] text-slate-500 mt-2">المسافات تقريبية لأن إحداثيات المدارس المرجعية على مستوى المدينة، والقائمة مرجعية قابلة للإضافة وليست حصراً رسمياً كاملاً.</p>
+  </div>
+  ${selectedRef?`<div class="mb-4">
+    <h4 class="font-black text-white mb-2">٢) اختر الشركة التي تخدم «${esc(selectedRef.name)}»</h4>
+    ${serving.length?`<div class="space-y-2">${serving.map(x=>`
+      <label class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/60 border ${parentSelectedTenantId===x.tenant.id?"border-emerald-500":"border-slate-700"} rounded-xl p-3 text-sm cursor-pointer">
+        <span class="flex items-center gap-2"><input type="radio" name="companyChoice" ${parentSelectedTenantId===x.tenant.id?"checked":""}
+          onchange="parentSelectedTenantId='${esc(x.tenant.id)}';render()">
+          <b class="text-white">${esc(x.tenant.name)}</b><span class="text-slate-400">${esc(x.tenant.type||"")}</span></span>
+        <span class="font-black text-emerald-300">${money(x.monthlyFee)} ر.س / شهرياً</span>
+      </label>`).join("")}</div>`
+    :'<p class="text-sm text-amber-300">لا شركة مشتركة تخدم هذه المدرسة بعد؛ اختر مدرسة أخرى قريبة أو تواصل مع مالك المنصة.</p>'}
+  </div>`:""}`;
   const registerCard = profile ? `<div class="card">
-    <h3 class="font-black text-white mb-2">طلب تسجيل ابن جديد</h3>
-    <p class="text-xs text-slate-400 mb-3">بياناتك وعنوانك جاهزة من حسابك؛ أدخل فقط رقم هوية الطالب واسمه الأول وصورته. يصل طلبك إلى ${esc(t.name)} معلقاً، ولا يظهر ابنك في المسارات والحضور والمالية إلا بعد اعتماد المشترك.</p>
+    <h3 class="font-black text-white mb-2">طلب تسجيل ابن جديد واختيار الشركة</h3>
+    <p class="text-xs text-slate-400 mb-3">بياناتك وعنوانك جاهزة من حسابك. تظهر لك المدارس القريبة من عنوانك الافتراضي بحدود قطر 5 كم، وعند اختيار المدرسة تظهر الشركات التي تخدمها مع سعر الاشتراك الشهري، فتختار الشركة ويرسل طلبك إليها معلقاً حتى اعتمادها.</p>
+    ${nearbyHtml}
+    <h4 class="font-black text-white mb-2">٣) بيانات الطالب</h4>
     <form onsubmit="requestStudentRegistration(event)" class="grid sm:grid-cols-2 gap-3">
+      <input type="hidden" name="tenantId" value="${chosen?esc(chosen.tenant.id):""}">
+      <input type="hidden" name="schoolId" value="${chosen?esc(chosen.school.id):""}">
       <div><label class="lbl">رقم هوية الطالب (10 أرقام)</label><input required class="inp" name="nationalId" dir="ltr" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="1xxxxxxxxx"></div>
       <div><label class="lbl">الاسم الأول للطالب</label><input required class="inp" name="firstName" placeholder="مثال: سارة"></div>
-      <div><label class="lbl">المدرسة</label><select required class="inp" name="schoolId">${activeOnly(t.schools).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select></div>
+      <div><label class="lbl">المدرسة والشركة المختارة</label>
+        <input class="inp" readonly value="${chosen?esc(selectedRef.name+" — "+chosen.tenant.name+" ("+money(chosen.monthlyFee)+" ر.س شهرياً)"):"اختر المدرسة ثم الشركة أعلاه"}"></div>
       <div><label class="lbl">الصف / المرحلة</label><input class="inp" name="grade" placeholder="مثال: الرابع الابتدائي"></div>
       <div class="sm:col-span-2"><label class="lbl">عنوان الطفل (يُربط بالافتراضي، ويمكن اختيار بيت آخر)</label>
         <select class="inp" name="addressId" ${activeAddresses(profile).length?"":"disabled"}>
@@ -1450,7 +1590,7 @@ function viewParent(){
         ${activeAddresses(profile).length?"":'<p class="text-xs text-amber-300 mt-1">لا عنوان محفوظ بعد؛ أضف عنوانك أولاً من «تعديل بياناتي وعناويني».</p>'}
       </div>
       <div class="sm:col-span-2">${personPhotoField("")}</div>
-      <button class="btn sm:col-span-2" ${activeAddresses(profile).length?"":"disabled"}>إرسال طلب التسجيل للمشترك</button>
+      <button class="btn sm:col-span-2" ${activeAddresses(profile).length&&chosen?"":"disabled"}>إرسال طلب التسجيل إلى الشركة المختارة</button>
     </form>
   </div>` : "";
   return `<h2 class="text-2xl font-black text-white">بوابة ولي الأمر</h2>
@@ -1494,8 +1634,11 @@ function sendNote(e,studentId){
 
 /* ---------- طلبات تسجيل الطلاب وبطاقات الطالب والسائق ---------- */
 function requestStudentRegistration(e){
-  e.preventDefault(); const t=tenant(), f=new FormData(e.target);
-  const profile=currentParentProfile(t);
+  e.preventDefault(); const f=new FormData(e.target);
+  const t=activeOnly(state.tenants).find(x=>x.id===f.get("tenantId")) || tenant();
+  if(!t || !activeOnly(t.schools).some(x=>x.id===f.get("schoolId"))){
+    alert("اختر المدرسة القريبة ثم الشركة التي تخدمها قبل إرسال الطلب."); return; }
+  let profile=currentParentProfile(t);
   if(!profile){ alert("أنشئ بياناتك وعنوانك أولاً من «تعديل بياناتي وعناويني»."); return; }
   const nationalId=String(f.get("nationalId")||"").trim();
   const firstName=String(f.get("firstName")||"").trim();
@@ -1505,14 +1648,24 @@ function requestStudentRegistration(e){
     alert("يوجد طالب مسجل أو طلب معلق بنفس رقم الهوية لدى هذا المشترك."); return; }
   const address=activeAddresses(profile).find(a=>a.id===f.get("addressId")) || defaultAddress(profile);
   if(!address){ alert("أضف عنوان بيتك أولاً من «تعديل بياناتي وعناويني» ليرتبط به الطفل."); return; }
+  // ملف ولي الأمر لدى الشركة المختارة: نسخة من بياناته وعناوينه المحفوظة دون إعادة إدخال
+  let tenantProfile=(state.parentProfiles||[]).find(x=>x.tenantId===t.id &&
+    ((profile.phone&&x.phone===profile.phone)||(profile.email&&x.email&&x.email.toLowerCase()===profile.email.toLowerCase())));
+  if(!tenantProfile){
+    tenantProfile={id:uid("pp"),tenantId:t.id,name:profile.name||"",phone:profile.phone||"",email:profile.email||"",
+      addresses:JSON.parse(JSON.stringify(profile.addresses||[]))};
+    state.parentProfiles=state.parentProfiles||[]; state.parentProfiles.push(tenantProfile);
+  }
+  const addressForStudent=activeAddresses(tenantProfile).find(a=>a.id===address.id) || defaultAddress(tenantProfile) || address;
   const student={id:uid("st"),name:firstName,firstName,nationalId,grade:f.get("grade")||"",schoolId:f.get("schoolId"),busId:"",
-    parentProfileId:profile.id,parentName:profile.name||"",parentPhone:profile.phone||"",parentEmail:profile.email||"",
-    addressId:address.id,splShortAddress:address.splShortAddress||"",
-    homeLat:hasCoords(address)?finiteCoord(address.lat):null,homeLng:hasCoords(address)?finiteCoord(address.lng):null,
+    parentProfileId:tenantProfile.id,parentName:profile.name||"",parentPhone:profile.phone||"",parentEmail:profile.email||"",
+    addressId:addressForStudent.id,splShortAddress:addressForStudent.splShortAddress||"",
+    homeLat:hasCoords(addressForStudent)?finiteCoord(addressForStudent.lat):null,homeLng:hasCoords(addressForStudent)?finiteCoord(addressForStudent.lng):null,
     photoUrl:f.get("photoUrl")||"",
     status:"pending",source:"parent",requestedAt:new Date().toISOString(),
     earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false};
   t.students.push(student);
+  currentTenantId=t.id;
   if(profile.phone) localStorage.setItem("smartBusParentPhone",profile.phone);
   save(); render();
   alert("أُرسل طلب تسجيل "+student.name+" إلى "+t.name+" ببياناتك وعنوانك المحفوظين، وهو معلق حتى اعتماد المشترك."
@@ -1731,8 +1884,9 @@ function saveParentProfile(e){
   if(currentUser){ currentUser.parentProfileId=profile.id; if(profile.name) currentUser.name=profile.name; }
   if(profile.phone) localStorage.setItem("smartBusParentPhone",profile.phone);
   // تحديث بيانات ولي الأمر لدى أبنائه المسجلين دون إعادة إدخال
-  t.students.forEach(st=>{ if(st.parentProfileId===profile.id){
-    st.parentName=profile.name; st.parentPhone=profile.phone; st.parentEmail=profile.email; }});
+  state.tenants.forEach(tt=>(tt.students||[]).forEach(st=>{ if(st.parentProfileId===profile.id ||
+      (profile.phone&&st.parentPhone===profile.phone)){
+    st.parentName=profile.name; st.parentPhone=profile.phone; st.parentEmail=profile.email; }}));
   save(); render(); editParentProfile();
   alert("حُفظت بياناتك؛ ستُستخدم تلقائياً عند تسجيل أي ابن جديد.");
 }
@@ -1766,12 +1920,12 @@ function editParentAddress(id){
   const profile=ensureParentProfile(tenant());
   const a=(profile.addresses||[]).find(x=>x.id===id)
     || {id:"",label:"المنزل",splShortAddress:"",lat:null,lng:null,isDefault:!activeAddresses(profile).length};
-  openModal(id?"تعديل عنوان":"إضافة بيت / عنوان",`<form onsubmit="saveParentAddress(event,'${esc(id||"")}')" class="space-y-3">
+  openModal(id?"تعديل عنوان":"إضافة بيت / عنوان",`<form data-address-id="${esc(id||"")}" onsubmit="saveParentAddress(event,'${esc(id||"")}')" class="space-y-3">
     ${field("اسم العنوان","label",a.label,"text","required placeholder='مثال: المنزل، بيت الأهل، الشقة'")}
     <div>
       <label class="lbl">البحث بالعنوان الوطني المختصر (سبل SPL)</label>
       <div class="flex gap-2">
-        <input class="inp" name="splShortAddress" dir="ltr" maxlength="8" value="${esc(a.splShortAddress||"")}" placeholder="RRRD2929" autocomplete="off">
+        <input class="inp" name="splShortAddress" dir="ltr" value="${esc(a.splShortAddress||"")}" placeholder="RRRD2929" autocomplete="off" autocapitalize="characters" spellcheck="false">
         <button type="button" class="btn2 whitespace-nowrap" onclick="checkSplShortAddress(this)">تحقق وحفظ</button>
       </div>
       <p id="splMsg" class="text-xs text-slate-500 mt-1">الصيغة: 4 حروف لاتينية ثم 4 أرقام. الربط الفعلي بواجهة سبل يحتاج مفتاح API مدفوعاً، لذا يُدخل العنوان المختصر ويُحفظ مع التحقق من صيغته، وتُحدد إحداثياته من الخريطة أو موقعك الحالي أدناه حفاظاً على المجانية.</p>
@@ -1850,14 +2004,44 @@ function useMyLocationForAddress(silent){
   },{enableHighAccuracy:true,timeout:10000,maximumAge:60000});
 }
 function checkSplShortAddress(btn){
-  const input=btn.closest("form").elements.splShortAddress;
+  const form=btn.closest("form");
+  const input=form.elements.splShortAddress;
   const msg=document.getElementById("splMsg");
   const v=normalizeSplShortAddress(input.value);
   input.value=v;
-  if(!v){ if(msg) msg.textContent="أدخل العنوان الوطني المختصر (4 حروف ثم 4 أرقام) أو حدّد الموقع من الخريطة."; return; }
-  if(isValidSplShortAddress(v)){
-    if(msg) msg.textContent="✓ صيغة العنوان المختصر صحيحة وسيُحفظ مع العنوان. ملاحظة: جلب إحداثياته تلقائياً من سبل يحتاج مفتاح API مدفوعاً، فحدّد موقعه مرة واحدة بنقر الخريطة أو موقعك الحالي.";
-  } else if(msg) msg.textContent="صيغة غير صحيحة: العنوان المختصر 4 حروف لاتينية ثم 4 أرقام، مثال RRRD2929.";
+  const show=(text,ok)=>{ if(msg){ msg.textContent=text;
+    msg.className="text-xs mt-1 font-bold "+(ok?"text-emerald-300":"text-rose-300"); } };
+  if(!v){ show("أدخل العنوان الوطني المختصر أولاً: 4 حروف لاتينية ثم 4 أرقام، مثال RRRD2929، أو حدّد الموقع من الخريطة.",false); input.focus(); return; }
+  if(!isValidSplShortAddress(v)){
+    show("صيغة غير صحيحة: العنوان المختصر 4 حروف لاتينية ثم 4 أرقام فقط، مثال RRRD2929. ما أدخلته «"+v+"» لا يطابقها؛ صحّحه ثم اضغط تحقق وحفظ.",false);
+    input.focus(); return;
+  }
+  // حفظ فعلي فوري في ملف ولي الأمر، وربطه بالدبوس إن وجدت إحداثيات في النموذج
+  const t=tenant(), profile=ensureParentProfile(t);
+  const lat=finiteCoord(form.elements.lat.value), lng=finiteCoord(form.elements.lng.value);
+  const label=String(form.elements.label.value||"المنزل").trim()||"المنزل";
+  const isDef=!!(form.elements.isDefault && form.elements.isDefault.checked);
+  let address=(profile.addresses||[]).find(x=>x.id===form.dataset.addressId && isActive(x))
+    || activeAddresses(profile).find(x=>x.splShortAddress===v);
+  if(address){
+    address.label=label; address.splShortAddress=v;
+    if(lat!==null&&lng!==null){ address.lat=lat; address.lng=lng; }
+    if(isDef) address.isDefault=true;
+  } else {
+    address={id:uid("addr"),label,splShortAddress:v,lat,lng,
+      isDefault:isDef||!activeAddresses(profile).length};
+    profile.addresses=profile.addresses||[]; profile.addresses.push(address);
+  }
+  if(address.isDefault) activeAddresses(profile).forEach(a=>{ if(a.id!==address.id) a.isDefault=false; });
+  if(!activeAddresses(profile).some(a=>a.isDefault)) address.isDefault=true;
+  form.dataset.addressId=address.id;
+  form.setAttribute("onsubmit","saveParentAddress(event,'"+address.id+"')");
+  // تحديث أبناء ولي الأمر المرتبطين بهذا العنوان لدى كل الشركات
+  state.tenants.forEach(tt=>(tt.students||[]).forEach(st=>{ if(st.addressId===address.id){
+    st.splShortAddress=v; if(hasCoords(address)){ st.homeLat=finiteCoord(address.lat); st.homeLng=finiteCoord(address.lng); } }}));
+  save();
+  show("✓ تم التحقق والحفظ: العنوان المختصر "+v+" محفوظ في عنوان «"+address.label+"»"
+    +(hasCoords(address)?" ومربوط بدبوس موقعه على الخريطة.":". حدّد موقعه الآن بنقر الخريطة أو «موقعي الحالي» ثم «حفظ العنوان» ليرتبط بالدبوس ويظهر في المسار والمدارس القريبة."),true);
 }
 function saveParentAddress(e,id){
   e.preventDefault(); const t=tenant(), f=new FormData(e.target);
@@ -1881,8 +2065,8 @@ function saveParentAddress(e,id){
   if(address.isDefault) activeAddresses(profile).forEach(a=>{ if(a.id!==address.id) a.isDefault=false; });
   if(!activeAddresses(profile).some(a=>a.isDefault)) address.isDefault=true;
   // تحديث إحداثيات الأبناء المرتبطين بهذا العنوان
-  t.students.forEach(st=>{ if(st.addressId===address.id){
-    st.homeLat=lat; st.homeLng=lng; st.splShortAddress=spl; }});
+  state.tenants.forEach(tt=>(tt.students||[]).forEach(st=>{ if(st.addressId===address.id){
+    st.homeLat=lat; st.homeLng=lng; st.splShortAddress=spl; }}));
   addressPicker={map:null,marker:null};
   save(); render(); editParentProfile();
   alert("حُفظ العنوان «"+address.label+"»"+(hasCoords(address)?" محدداً على الخريطة.":" دون إحداثيات بعد؛ حدّده من الخريطة ليظهر أبناؤك في المسار."));
@@ -2077,7 +2261,14 @@ function seedDemoState(){
   inst.buses=[{id:"db1",plate:"د هـ و 5678",capacity:25,depotLat:24.72,depotLng:46.68,schoolId:"ds1",driverId:"dd1",liveLat:null,liveLng:null,liveAt:null}];
   inst.drivers=[{id:"dd1",name:"سالم السائق",phone:"0550000002",email:"demo-driver2@example.com",busId:"db1",photoUrl:"",status:"نشط"}];
   inst.students=[{id:"dst1",name:"ليان الحربي",schoolId:"ds1",busId:"db1",parentName:"أم ليان",parentPhone:"0554445566",parentEmail:"",grade:"الثالث الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.725,homeLng:46.685,earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false}];
+  // شركات تجريبية تخدم مدارس مرجعية بالأحساء لعرض اختيار ولي الأمر الشركة وسعرها الشهري
+  const refSchool=(name,fee)=>{ const r=referenceSchoolByName(name);
+    return r?{id:uid("s"),refId:r.refId,name:r.name,city:r.city,gender:r.gender,stage:r.stage,lat:r.lat,lng:r.lng,monthlyFee:fee}:null; };
+  const t1demo=st.tenants.find(t=>t.id==="t1");
+  [refSchool("ثانوية طارق بن زياد",350),refSchool("ثانوية أسماء بنت أبي بكر",320)].forEach(x=>{ if(x) t1demo.schools.push(x); });
+  [refSchool("ثانوية أسماء بنت أبي بكر",280)].forEach(x=>{ if(x) inst.schools.push(x); });
   const ind = demoTenant("demo_ind","نقل أبو فهد الفردي (تجريبي)","فرد","plan_individual","نشط","2027-06-30");
+  [refSchool("ثانوية طارق بن زياد",300)].forEach(x=>{ if(x) ind.schools.push(x); });
   ind.contactEmail=DEMO_USERS.individual.email; ind.startsAt="2026-08-23";
   ind.schools=[{id:"is1",name:"مدرسة الحي الابتدائية",lat:24.70,lng:46.67,monthlyFee:300}];
   ind.buses=[{id:"ib1",plate:"ز ح ط 9012",capacity:12,depotLat:24.695,depotLng:46.665,schoolId:"is1",driverId:"id1",liveLat:null,liveLng:null,liveAt:null}];
