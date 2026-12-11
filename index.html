@@ -105,6 +105,8 @@ const isActive = x => x && !x.archived;
 const activeOnly = list => (list||[]).filter(isActive);
 const archivedOnly = list => (list||[]).filter(x=>x && x.archived);
 const activePayments = t => activeOnly(t.payments);
+const approvedStudents = t => activeOnly(t.students).filter(s=>!s.status || s.status==="approved");
+const pendingStudents = t => activeOnly(t.students).filter(s=>s.status==="pending");
 
 /* ---------- قواعد المجال ---------- */
 function isWeekend(dateStr){ const d=new Date(dateStr+"T00:00:00").getDay(); return d===5||d===6; } // جمعة وسبت
@@ -145,11 +147,11 @@ function seedState(){
     {id:"s2",name:"مدرسة الأفق العالمية",lat:24.7743,lng:46.7386,monthlyFee:600}
   ];
   t1.buses = [{id:"b1",plate:"أ ب ج 1234",capacity:30,depotLat:24.70,depotLng:46.66,schoolId:"s1",driverId:"d1",liveLat:null,liveLng:null,liveAt:null}];
-  t1.drivers = [{id:"d1",name:"محمد السائق",phone:"0550000001",email:"driver@example.com",busId:"b1"}];
+  t1.drivers = [{id:"d1",name:"محمد السائق",phone:"0550000001",email:"driver@example.com",busId:"b1",photoUrl:"",status:"نشط"}];
   t1.students = [
-    {id:"st1",name:"سارة العتيبي",schoolId:"s1",busId:"b1",parentName:"أبو سارة",parentPhone:"0551112233",parentEmail:"parent@example.com",homeLat:24.7200,lng:46.6800,homeLng:46.6800,earlyBird:true,fullTermPaid:false,permanentDiscountPct:0,exempt:false},
-    {id:"st2",name:"خالد الشمري",schoolId:"s1",busId:"b1",parentName:"أبو خالد",parentPhone:"0552223344",parentEmail:"",homeLat:24.7050,homeLng:46.6700,earlyBird:false,fullTermPaid:true,permanentDiscountPct:0,exempt:false},
-    {id:"st3",name:"نورة القحطاني",schoolId:"s1",busId:"b1",parentName:"أم نورة",parentPhone:"0553334455",parentEmail:"",homeLat:24.7300,homeLng:46.6900,earlyBird:false,fullTermPaid:false,permanentDiscountPct:20,exempt:false}
+    {id:"st1",name:"سارة العتيبي",schoolId:"s1",busId:"b1",parentName:"أبو سارة",parentPhone:"0551112233",parentEmail:"parent@example.com",grade:"الرابع الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.7200,lng:46.6800,homeLng:46.6800,earlyBird:true,fullTermPaid:false,permanentDiscountPct:0,exempt:false},
+    {id:"st2",name:"خالد الشمري",schoolId:"s1",busId:"b1",parentName:"أبو خالد",parentPhone:"0552223344",parentEmail:"",grade:"الثاني الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.7050,homeLng:46.6700,earlyBird:false,fullTermPaid:true,permanentDiscountPct:0,exempt:false},
+    {id:"st3",name:"نورة القحطاني",schoolId:"s1",busId:"b1",parentName:"أم نورة",parentPhone:"0553334455",parentEmail:"",grade:"الخامس الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.7300,homeLng:46.6900,earlyBird:false,fullTermPaid:false,permanentDiscountPct:20,exempt:false}
   ];
   t1.holidays = [{id:"h1",name:"إجازة منتصف الفصل",date:"2027-01-04"}]; // اثنين: يمدد الأحد والاثنين
   const m = today().slice(0,7);
@@ -168,16 +170,38 @@ function seedState(){
       {id:"sub1",tenantId:"t1",planId:"plan_pro",amount:499,status:"مدفوع",startsAt:today(),endsAt:"2027-06-30"},
       {id:"sub2",tenantId:"t2",planId:"plan_basic",amount:0,status:"تجريبي",startsAt:today(),endsAt:"2027-01-15"}
     ],
-    settings:{ schoolYearStart:"2026-08-23", schoolYearEnd:"2027-06-30", extraAdFee:100 },
+    settings:{ schoolYearStart:"2026-08-23", schoolYearEnd:"2027-06-30", extraAdFee:100,
+      currentAcademicYearId:"year_2026_2027",
+      academicYears:[{id:"year_2026_2027",name:"2026/2027",startsAt:"2026-08-23",endsAt:"2027-06-30",status:"current"}] },
     lastBackupAt:null
   };
 }
 let state;
 try { state = JSON.parse(localStorage.getItem(LS_KEY)) || seedState(); }
 catch(e){ state = seedState(); }
-state.settings = Object.assign({schoolYearStart:"2026-08-23",schoolYearEnd:"2027-06-30",extraAdFee:100}, state.settings||{});
-state.plans.forEach(pl=>pl.period="سنة دراسية");
-state.tenants.forEach(t=>{ t.adsOwn=t.adsOwn||[]; t.yearArchives=t.yearArchives||[]; t.startsAt=t.startsAt||state.settings.schoolYearStart; });
+function normalizeState(){
+  state.settings = Object.assign({schoolYearStart:"2026-08-23",schoolYearEnd:"2027-06-30",extraAdFee:100}, state.settings||{});
+  state.plans=state.plans||[]; state.tenants=state.tenants||[]; state.ads=state.ads||[]; state.subscriptions=state.subscriptions||[];
+  if(!Array.isArray(state.settings.academicYears) || !state.settings.academicYears.length){
+    state.settings.academicYears=[{id:"year_"+state.settings.schoolYearStart.slice(0,4)+"_"+state.settings.schoolYearEnd.slice(0,4),
+      name:state.settings.schoolYearStart.slice(0,4)+"/"+state.settings.schoolYearEnd.slice(0,4),
+      startsAt:state.settings.schoolYearStart,endsAt:state.settings.schoolYearEnd,status:"current"}];
+  }
+  let current=state.settings.academicYears.find(y=>y.id===state.settings.currentAcademicYearId)
+    || state.settings.academicYears.find(y=>y.status==="current") || state.settings.academicYears[0];
+  state.settings.academicYears.forEach(y=>{ if(y.id!==current.id && y.status==="current") y.status="archived"; });
+  current.status="current"; state.settings.currentAcademicYearId=current.id;
+  state.settings.schoolYearStart=current.startsAt; state.settings.schoolYearEnd=current.endsAt;
+  state.plans.forEach(pl=>pl.period="سنة دراسية");
+  state.tenants.forEach(t=>{
+    t.adsOwn=t.adsOwn||[]; t.yearArchives=t.yearArchives||[]; t.startsAt=t.startsAt||current.startsAt;
+    t.currentAcademicYearId=t.currentAcademicYearId||current.id;
+    (t.students||[]).forEach(s=>{ s.status=s.status||"approved"; s.source=s.source||"tenant"; s.grade=s.grade||""; s.photoUrl=s.photoUrl||""; });
+    (t.drivers||[]).forEach(d=>{ d.photoUrl=d.photoUrl||""; d.status=d.status||"نشط"; });
+  });
+}
+normalizeState();
+let selectedAcademicYearId = state.settings.currentAcademicYearId;
 let role = "visitor";
 let currentUser = null; // {name,email,role,tenantId} — الصفة من الحساب والاشتراك لا من اختيار الداخل
 const demoMode = !firebaseReady;
@@ -288,7 +312,7 @@ async function restoreBackup(event){
       const i=state.tenants.findIndex(t=>t.id===data.tenant.id);
       if(i>=0) state.tenants[i]=data.tenant; else state.tenants.push(data.tenant);
     }
-    currentTenantId=(activeOnly(state.tenants)[0]||{}).id||null; save(); render();
+    normalizeState(); selectedAcademicYearId=state.settings.currentAcademicYearId; currentTenantId=(activeOnly(state.tenants)[0]||{}).id||null; save(); render();
     alert("تمت الاستعادة بنجاح.");
   }catch(e){ if(e.message!=="cancelled") alert("تعذرت الاستعادة: تحقق من الملف وكلمة المرور."); }
 }
@@ -342,15 +366,21 @@ function addYear(dateStr){
 }
 function migrateOneTenant(t,newStart,newEnd){
   t.yearArchives=t.yearArchives||[];
+  const oldYear=state.settings.academicYears.find(y=>y.id===(t.currentAcademicYearId||state.settings.currentAcademicYearId));
   const snapshot={
-    id:uid("year"), archivedAt:new Date().toISOString(),
+    id:uid("year"), yearId:oldYear?oldYear.id:"", archivedAt:new Date().toISOString(),
     schoolYearStart:t.startsAt||schoolYear().schoolYearStart,
     schoolYearEnd:t.endsAt||schoolYear().schoolYearEnd,
+    schools:JSON.parse(JSON.stringify(t.schools||[])),
+    buses:JSON.parse(JSON.stringify(t.buses||[])),
+    drivers:JSON.parse(JSON.stringify(t.drivers||[])),
+    students:JSON.parse(JSON.stringify(t.students||[])),
     attendance:JSON.parse(JSON.stringify(t.attendance||{})),
     payments:JSON.parse(JSON.stringify(t.payments||[])),
     holidays:JSON.parse(JSON.stringify(t.holidays||[])),
     notes:JSON.parse(JSON.stringify(t.notes||[])),
     discounts:JSON.parse(JSON.stringify(t.discounts||{})),
+    adsOwn:JSON.parse(JSON.stringify(t.adsOwn||[])),
     carried:{
       schools:activeOnly(t.schools).map(x=>x.id), students:activeOnly(t.students).map(x=>x.id),
       drivers:activeOnly(t.drivers).map(x=>x.id), buses:activeOnly(t.buses).map(x=>x.id)
@@ -360,6 +390,14 @@ function migrateOneTenant(t,newStart,newEnd){
   // تُرحَّل المدارس والطلاب والسائقون والباصات النشطة كما هي للسنة الجديدة،
   // وتُنقل بيانات السنة المنتهية إلى النسخة المؤرشفة أعلاه دون حذفها.
   t.attendance={}; t.payments=[]; t.holidays=[]; t.notes=[];
+  // طلبات الطلاب المعلقة لا تُرحَّل كطلاب معتمدين؛ تُؤرشف مع سنتها وتبقى قابلة للاطلاع.
+  t.students.forEach(s=>{ if(s.status==="pending"){ s.archived=true; s.archivedAt=new Date().toISOString(); } });
+  let newYear=state.settings.academicYears.find(y=>y.startsAt===newStart&&y.endsAt===newEnd);
+  if(!newYear){
+    newYear={id:uid("year"),name:newStart.slice(0,4)+"/"+newEnd.slice(0,4),startsAt:newStart,endsAt:newEnd,status:"upcoming"};
+    state.settings.academicYears.push(newYear);
+  }
+  t.currentAcademicYearId=newYear.id;
   t.startsAt=newStart; t.endsAt=newEnd;
   state.subscriptions.filter(s=>s.tenantId===t.id && isActive(s)).forEach(s=>{ s.startsAt=newStart; s.endsAt=newEnd; });
   return snapshot;
@@ -377,6 +415,7 @@ function migrateTenantYear(id){
   if(!confirm(`ترحيل «${t.name}» للسنة الدراسية القادمة ${newStart} ← ${newEnd}؟\nستُرحَّل المدارس والطلاب والسائقون والباصات النشطة، وتُؤرشف بيانات السنة المنتهية (الحضور والمالية والإجازات والملاحظات) كنسخة قابلة للاطلاع، وتُحدَّث فترة الاشتراك. ستؤخذ نسخة احتياطية إجبارية أولاً.`)) return;
   backupTenant(t.id);
   migrateOneTenant(t,newStart,newEnd);
+  selectedAcademicYearId=t.currentAcademicYearId;
   save(); render();
   alert("تم الترحيل للسنة الدراسية القادمة، وبيانات السنة المنتهية محفوظة في قسم المؤرشفة.");
 }
@@ -391,8 +430,12 @@ function migrateAllTenantsYear(){
   const list=activeOnly(state.tenants);
   if(!confirm(`ترحيل جميع المشتركين النشطين (${list.length}) للسنة الدراسية القادمة ${newStart} ← ${newEnd}؟\nستُرحَّل مدارسهم وطلابهم وسائقوهم وباصاتهم النشطة، وتُؤرشف بيانات السنة المنتهية لكل مشترك، وتُحدَّث إعدادات السنة واشتراكاتهم. ستؤخذ نسخة احتياطية شاملة إجبارية أولاً.`)) return;
   backupAll();
-  state.settings.schoolYearStart=newStart; state.settings.schoolYearEnd=newEnd;
   list.forEach(t=>migrateOneTenant(t,newStart,newEnd));
+  const newYear=state.settings.academicYears.find(y=>y.startsAt===newStart&&y.endsAt===newEnd);
+  state.settings.academicYears.forEach(y=>{ y.status=(newYear&&y.id===newYear.id)?"current":"archived"; });
+  if(newYear) state.settings.currentAcademicYearId=newYear.id;
+  state.settings.schoolYearStart=newStart; state.settings.schoolYearEnd=newEnd;
+  selectedAcademicYearId=state.settings.currentAcademicYearId;
   save(); render();
   alert("تم ترحيل جميع المشتركين النشطين للسنة الدراسية القادمة.");
 }
@@ -450,6 +493,103 @@ function tenantArchivedPanel(t){
     :'<p class="text-slate-500 text-sm">لا عناصر مؤرشفة بعد. الأرشفة تُخفي العنصر من القوائم النشطة وتحفظه هنا للاستعادة، ولا تُحذف البيانات أبداً.</p>'}
   </div>${yearArchivesPanel(t)}`;
 }
+
+/* ---------- السنوات الدراسية المستقلة ---------- */
+function academicYears(){ return (state.settings.academicYears||[]).slice().sort((a,b)=>a.startsAt.localeCompare(b.startsAt)); }
+function currentAcademicYear(){ return academicYears().find(y=>y.id===state.settings.currentAcademicYearId) || academicYears()[0]; }
+function selectedAcademicYear(){ return academicYears().find(y=>y.id===selectedAcademicYearId) || currentAcademicYear(); }
+function yearStatusLabel(y){ return y.id===state.settings.currentAcademicYearId ? "الحالية" : (y.status==="upcoming" ? "قادمة" : "مؤرشفة"); }
+function selectAcademicYear(id){ selectedAcademicYearId=id; render(); }
+function academicYearSwitcher(){
+  const y=selectedAcademicYear();
+  return `<div class="card flex flex-wrap items-center justify-between gap-3">
+    <div><h3 class="font-black text-white">السنة الدراسية</h3>
+    <p class="text-xs text-slate-400">كل سنة مستقلة ببياناتها؛ الحالية قابلة للتعديل، والمؤرشفة للاطلاع فقط دون تعديل.</p></div>
+    <select class="inp !w-auto" onchange="selectAcademicYear(this.value)" aria-label="اختيار السنة الدراسية">
+      ${academicYears().map(x=>`<option value="${esc(x.id)}" ${y&&x.id===y.id?"selected":""}>${esc(x.name||x.startsAt)} · ${esc(x.startsAt)} ← ${esc(x.endsAt)} (${yearStatusLabel(x)})</option>`).join("")}
+    </select></div>`;
+}
+function tenantYearSnapshot(t,year){
+  if(!year) return null;
+  return (t.yearArchives||[]).find(y=>y.yearId===year.id)
+    || (t.yearArchives||[]).find(y=>y.schoolYearStart===year.startsAt&&y.schoolYearEnd===year.endsAt) || null;
+}
+function archivedYearReadonlyPanel(t,year){
+  const y=tenantYearSnapshot(t,year);
+  if(!y) return `<div class="card text-amber-300">لا بيانات محفوظة لهذا المشترك في السنة ${esc(year.name||year.startsAt)} (${yearStatusLabel(year)}). البيانات الحالية تبقى في سنتها المستقلة ولم تُنقل أو تُحذف.</div>`;
+  const students=y.students||[], payments=y.payments||[], holidays=y.holidays||[], notes=y.notes||[];
+  const att=y.attendance||{}, attDays=Object.keys(att).sort();
+  const collected=payments.filter(x=>!x.archived&&x.type==="سداد").reduce((a,x)=>a+(parseFloat(x.amount)||0),0);
+  const refunded=payments.filter(x=>!x.archived&&x.type==="استرداد").reduce((a,x)=>a+(parseFloat(x.amount)||0),0);
+  const schoolName=id=>((y.schools||[]).find(s=>s.id===id)||{}).name||"—";
+  const studentName=id=>(students.find(s=>s.id===id)||{}).name||"—";
+  return `<div class="card border-amber-600/60">
+    <h3 class="font-black text-white">🗄️ بيانات ${esc(t.name)} في السنة ${esc(year.name||year.startsAt)} — قراءة فقط</h3>
+    <p class="text-sm text-slate-400 mt-1">${esc(y.schoolYearStart)} ← ${esc(y.schoolYearEnd)} · أُرشفت ${esc((y.archivedAt||"").slice(0,10))}. لا يمكن تعديل هذه السنة؛ عد إلى السنة الحالية للتعديل.</p>
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-3 text-center">
+      <div class="bg-slate-900/60 rounded-xl p-3"><div class="text-xs text-slate-400">الطلاب</div><b class="text-white text-xl">${students.filter(s=>!s.archived).length}</b></div>
+      <div class="bg-slate-900/60 rounded-xl p-3"><div class="text-xs text-slate-400">أيام الحضور</div><b class="text-white text-xl">${attDays.length}</b></div>
+      <div class="bg-slate-900/60 rounded-xl p-3"><div class="text-xs text-slate-400">المحصّل</div><b class="text-emerald-300 text-xl">${money(collected-refunded)} ر.س</b></div>
+      <div class="bg-slate-900/60 rounded-xl p-3"><div class="text-xs text-slate-400">إجازات / ملاحظات</div><b class="text-white text-xl">${holidays.length} / ${notes.length}</b></div>
+    </div>
+    <h4 class="font-black text-white mt-4 mb-2">الطلاب</h4>
+    ${students.map(s=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+      <span class="font-bold text-white">${esc(s.name)}</span><span>${esc(s.grade||"")}</span><span>${esc(schoolName(s.schoolId))}</span>
+      <span>${s.status==="pending"?"طلب معلق عند الأرشفة":s.archived?"مؤرشف":"معتمد"}</span>
+      <span>ولي الأمر: ${esc(s.parentName||"")} <span dir="ltr">${esc(s.parentPhone||"")}</span></span></div>`).join("")||'<p class="text-slate-500 text-sm">لا طلاب.</p>'}
+    <h4 class="font-black text-white mt-4 mb-2">الحضور</h4>
+    ${attDays.map(d=>`<div class="border-t border-slate-700 py-1.5 text-sm">${esc(d)}: ${Object.values(att[d]||{}).filter(Boolean).length} طالب ركب</div>`).join("")||'<p class="text-slate-500 text-sm">لا حضور مسجل.</p>'}
+    <h4 class="font-black text-white mt-4 mb-2">المالية</h4>
+    ${payments.map(x=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-1.5 text-sm">
+      <span>${esc(studentName(x.studentId))}</span><span>${esc(x.month)}</span><span>${esc(x.type)} ${money(x.amount)} ر.س</span><span class="text-slate-500">${esc(x.at||"")}</span></div>`).join("")||'<p class="text-slate-500 text-sm">لا حركات مالية.</p>'}
+    <h4 class="font-black text-white mt-4 mb-2">الإجازات</h4>
+    ${holidays.map(x=>`<div class="border-t border-slate-700 py-1.5 text-sm">${esc(x.name)} — ${esc(x.date)}</div>`).join("")||'<p class="text-slate-500 text-sm">لا إجازات.</p>'}
+    <h4 class="font-black text-white mt-4 mb-2">ملاحظات أولياء الأمور</h4>
+    ${notes.map(x=>`<div class="border-t border-slate-700 py-1.5 text-sm"><b class="text-white">${esc(x.from)}</b>: ${esc(x.text)} <span class="text-slate-500">${esc(x.at||"")}</span></div>`).join("")||'<p class="text-slate-500 text-sm">لا ملاحظات.</p>'}
+  </div>`;
+}
+function ownerYearSummaryPanel(){
+  const year=selectedAcademicYear();
+  if(!year || year.id===state.settings.currentAcademicYearId) return "";
+  const rows=state.tenants.map(t=>{
+    const y=tenantYearSnapshot(t,year);
+    if(!y) return `<div class="flex justify-between border-t border-slate-700 py-2 text-sm"><span class="font-bold text-white">${esc(t.name)}</span><span class="text-slate-500">لا بيانات في هذه السنة</span></div>`;
+    const collected=(y.payments||[]).filter(x=>!x.archived&&x.type==="سداد").reduce((a,x)=>a+(parseFloat(x.amount)||0),0);
+    return `<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+      <span class="font-bold text-white">${esc(t.name)}</span>
+      <span>${(y.students||[]).filter(s=>!s.archived).length} طالب</span>
+      <span>${Object.keys(y.attendance||{}).length} يوم حضور</span>
+      <span>المحصّل ${money(collected)} ر.س</span>
+      <button class="btn2 !py-1 text-xs" onclick="openTenant('${t.id}')">اطلاع قراءة فقط</button></div>`;
+  }).join("");
+  return `<div class="card border-amber-600/60"><h3 class="font-black text-white mb-2">🗄️ ملخص السنة ${esc(year.name||year.startsAt)} (${yearStatusLabel(year)}) — قراءة فقط</h3>${rows}</div>`;
+}
+function academicYearsRegistryPanel(){
+  return `<div class="card">
+    <h3 class="font-black text-white mb-3">سجل السنوات الدراسية المستقلة</h3>
+    <div class="space-y-2 mb-4">${academicYears().map(y=>`<div class="flex flex-wrap justify-between gap-2 bg-slate-900/60 border ${y.id===state.settings.currentAcademicYearId?"border-emerald-600":"border-slate-700"} rounded-xl p-3 text-sm">
+      <span class="font-bold text-white">${esc(y.name||y.startsAt)}</span><span>${esc(y.startsAt)} ← ${esc(y.endsAt)}</span>
+      <span class="${y.id===state.settings.currentAcademicYearId?"text-emerald-300":"text-slate-400"} font-bold">${yearStatusLabel(y)}</span>
+      <button class="btn2 !py-1 text-xs" onclick="selectAcademicYear('${esc(y.id)}')">عرض بياناتها</button></div>`).join("")}</div>
+    <form onsubmit="addAcademicYear(event)" class="grid sm:grid-cols-4 gap-3 items-end">
+      ${field("اسم السنة (اختياري)","name","","text",'placeholder="2027/2028"')}
+      ${field("بداية السنة","startsAt","","date","required")}
+      ${field("نهاية السنة","endsAt","","date","required")}
+      <button class="btn">+ إضافة سنة دراسية</button>
+    </form>
+    <p class="text-xs text-slate-500 mt-2">السنة المضافة تُسجل مستقلة وقادمة؛ لا تصبح الحالية إلا بالترحيل، وعندها تُؤرشف السابقة ببياناتها ويمكن الرجوع إليها للاطلاع فقط.</p>
+  </div>`;
+}
+function addAcademicYear(e){
+  e.preventDefault(); const f=new FormData(e.target);
+  const startsAt=f.get("startsAt"), endsAt=f.get("endsAt");
+  if(!startsAt||!endsAt||endsAt<=startsAt){ alert("أدخل بداية ونهاية صالحتين، والنهاية بعد البداية."); return; }
+  if(academicYears().some(y=>y.startsAt===startsAt&&y.endsAt===endsAt)){ alert("هذه السنة مسجلة مسبقاً."); return; }
+  const name=(f.get("name")||"").trim()||startsAt.slice(0,4)+"/"+endsAt.slice(0,4);
+  state.settings.academicYears.push({id:uid("year"),name,startsAt,endsAt,status:"upcoming"});
+  save(); render(); alert("أُضيفت السنة الدراسية "+name+" كسنة مستقلة قادمة.");
+}
+
 function backupPanel(scope, tenantId){
   return `<div class="card">
     <h3 class="font-black text-white mb-2">💾 النسخة الاحتياطية ${scope==="all"?"الشاملة (مالك المنصة)":"للمشترك"}</h3>
@@ -543,6 +683,9 @@ function viewOwner(){
       <p class="text-xs text-slate-500 sm:col-span-2">الخطط سنوية دراسية واشتراك المشترك مرتبط بهذه السنة. لكل مشترك إعلان واحد مجاناً في بنره الخاص، وما زاد برسوم إضافية أعلاه ولا يُفعَّل قبل تسجيل سداده.</p>
     </form>
   </div>
+  ${academicYearSwitcher()}
+  ${academicYearsRegistryPanel()}
+  ${ownerYearSummaryPanel()}
   <div class="card">
     <div class="flex flex-wrap justify-between gap-2 mb-3"><h3 class="font-black text-white">المشتركون</h3>
     <button class="btn" onclick="editTenant()">+ مشترك جديد</button></div>
@@ -550,7 +693,7 @@ function viewOwner(){
       <thead><tr class="text-slate-400 text-right"><th class="p-2">المشترك</th><th>النوع</th><th>الخطة</th><th>الحالة</th><th>ينتهي</th><th>طلاب/باصات</th><th>إجراءات</th></tr></thead>
       <tbody>${activeOnly(state.tenants).map(t=>`<tr class="border-t border-slate-700">
         <td class="p-2 font-bold text-white">${esc(t.name)}</td><td>${esc(t.type)}</td><td>${esc(planOf(t).name||"")}</td>
-        <td>${esc(t.status)}</td><td>${esc(t.endsAt)}</td><td>${activeOnly(t.students).length}/${activeOnly(t.buses).length}</td>
+        <td>${esc(t.status)}</td><td>${esc(t.endsAt)}</td><td>${approvedStudents(t).length}/${activeOnly(t.buses).length}${pendingStudents(t).length?` <span class="text-amber-300">(+${pendingStudents(t).length} طلب)</span>`:""}</td>
         <td class="whitespace-nowrap py-2">
           <button class="btn2 !py-1 !px-2 text-xs" onclick="openTenant('${t.id}')">فتح</button>
           <button class="btn2 !py-1 !px-2 text-xs" onclick="editTenant('${t.id}')">تعديل</button>
@@ -600,8 +743,12 @@ function viewOwner(){
 }
 function openTenant(id){ currentTenantId=id; role="tenant"; render(); }
 function saveSettings(e){ e.preventDefault(); const f=new FormData(e.target);
-  state.settings={schoolYearStart:f.get("schoolYearStart"),schoolYearEnd:f.get("schoolYearEnd"),
-    extraAdFee:parseFloat(f.get("extraAdFee"))||0};
+  state.settings.schoolYearStart=f.get("schoolYearStart");
+  state.settings.schoolYearEnd=f.get("schoolYearEnd");
+  state.settings.extraAdFee=parseFloat(f.get("extraAdFee"))||0;
+  const cy=currentAcademicYear();
+  if(cy){ cy.startsAt=state.settings.schoolYearStart; cy.endsAt=state.settings.schoolYearEnd;
+    cy.name=cy.startsAt.slice(0,4)+"/"+cy.endsAt.slice(0,4); }
   save(); render(); alert("حُفظت إعدادات السنة الدراسية ورسم الإعلان الإضافي."); }
 function markTenantAdPaid(tenantId,adId){
   const t=state.tenants.find(x=>x.id===tenantId), a=t&&(t.adsOwn||[]).find(x=>x.id===adId);
@@ -613,7 +760,8 @@ function setSubStatus(id,v){ const s=state.subscriptions.find(x=>x.id===id); s.s
 /* ---------- لوحة مدير المشترك ---------- */
 function limitCheck(t,kind){
   const p=planOf(t), map={schools:p.maxSchools,buses:p.maxBuses,students:p.maxStudents,drivers:p.maxDrivers};
-  if(activeOnly(t[kind]).length>=(map[kind]||Infinity)){ alert(`بلغت حد خطتك (${map[kind]}). رقِّ الخطة من مالك المنصة.`); return false; }
+  const count=kind==="students"?approvedStudents(t).length:activeOnly(t[kind]).length;
+  if(count>=(map[kind]||Infinity)){ alert(`بلغت حد خطتك (${map[kind]}). رقِّ الخطة من مالك المنصة.`); return false; }
   return true;
 }
 function viewTenant(){
@@ -624,10 +772,10 @@ function viewTenant(){
   if(tenantTab==="dashboard"){
     const m=today().slice(0,7);
     const collected=activePayments(t).filter(p=>p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0);
-    const due=activeOnly(t.students).reduce((a,s)=>a+studentMonthDue(t,s,m),0);
+    const due=approvedStudents(t).reduce((a,s)=>a+studentMonthDue(t,s,m),0);
     const stat=(l,v)=>`<div class="card text-center"><div class="text-xs text-slate-400">${l}</div><div class="text-2xl font-black text-white mt-1">${v}</div></div>`;
     body=`<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      ${stat("المدارس",activeOnly(t.schools).length)}${stat("الباصات",activeOnly(t.buses).length)}${stat("الطلاب",activeOnly(t.students).length)}${stat("السائقون",activeOnly(t.drivers).length)}
+      ${stat("المدارس",activeOnly(t.schools).length)}${stat("الباصات",activeOnly(t.buses).length)}${stat("الطلاب المعتمدون",approvedStudents(t).length)}${stat("طلبات تسجيل معلقة",pendingStudents(t).length)}${stat("السائقون",activeOnly(t.drivers).length)}
       ${stat("مستحق الشهر",money(due)+" ر.س")}${stat("المحصّل",money(collected)+" ر.س")}
       ${stat("ملاحظات غير مقروءة",activeOnly(t.notes).filter(n=>!n.read).length)}
       ${stat("حالة الاشتراك",esc(t.status)+" حتى "+esc(t.endsAt))}</div>
@@ -637,7 +785,7 @@ function viewTenant(){
     <button class="btn" onclick="editSchool()">+ مدرسة</button></div>
     ${activeOnly(t.schools).map(s=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
       <span class="font-bold text-white">${esc(s.name)}</span><span>رسوم شهرية ${money(s.monthlyFee)} ر.س</span>
-      <span>${activeOnly(t.students).filter(x=>x.schoolId===s.id).length} طالب</span>
+      <span>${approvedStudents(t).filter(x=>x.schoolId===s.id).length} طالب معتمد</span>
       <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editSchool('${s.id}')">تعديل</button>${archiveBtn("school",s.id,t.id)}</span></div>`).join("")||'<p class="text-slate-500">لا مدارس نشطة بعد.</p>'}</div>`;
   if(tenantTab==="buses") body=`<div class="card"><div class="flex flex-wrap justify-between gap-2 mb-3"><h3 class="font-black text-white">الباصات</h3>
     <button class="btn" onclick="editBus()">+ باص</button></div>
@@ -649,16 +797,35 @@ function viewTenant(){
     <div class="card"><div class="flex justify-between mb-3"><h3 class="font-black text-white">السائقون</h3>
     <button class="btn" onclick="editDriver()">+ سائق</button></div>
     ${activeOnly(t.drivers).map(d=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
-      <span class="font-bold text-white">${esc(d.name)}</span><span dir="ltr">${esc(d.phone)}</span><span>${esc(d.email)}</span>
-      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editDriver('${d.id}')">تعديل</button>${archiveBtn("driver",d.id,t.id)}</span></div>`).join("")}</div>`;
-  if(tenantTab==="students") body=`<div class="card"><div class="flex justify-between mb-3"><h3 class="font-black text-white">الطلاب</h3>
-    <button class="btn" onclick="editStudent()">+ طالب</button></div>
-    ${activeOnly(t.students).map(s=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
-      <span class="font-bold text-white">${esc(s.name)}</span>
+      <span class="flex items-center gap-2">${personAvatar(d.name,d.photoUrl,"w-10 h-10")}<span class="font-bold text-white">${esc(d.name)}</span></span>
+      <span dir="ltr">${esc(d.phone)}</span><span>${esc(d.email)}</span><span>${esc(d.status||"نشط")}</span>
+      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="showDriverCard('${esc(d.id)}')">بطاقة</button>
+      <button class="btn2 !py-1 text-xs" onclick="editDriver('${d.id}')">تعديل</button>${archiveBtn("driver",d.id,t.id)}</span></div>`).join("")}</div>`;
+  if(tenantTab==="students") body=`
+    <div class="card"><div class="flex flex-wrap justify-between gap-2 mb-3"><h3 class="font-black text-white">طلبات تسجيل من أولياء الأمور (${pendingStudents(t).length})</h3></div>
+    <p class="text-xs text-slate-400 mb-2">الطالب المعلّق لا يظهر في المسارات والحضور والمالية قبل اعتمادك. الاعتماد يضيفه مباشرة، والرفض يكون بالأرشفة دون حذف.</p>
+    ${pendingStudents(t).map(s=>`<div class="flex flex-wrap items-center justify-between gap-2 border-t border-amber-700/60 py-2 text-sm">
+      <span class="flex items-center gap-2">${personAvatar(s.name,s.photoUrl,"w-10 h-10")}<span><b class="text-white">${esc(s.name)}</b>
+      <span class="block text-xs text-slate-400">${esc(s.grade||"")} · ${esc((t.schools.find(x=>x.id===s.schoolId)||{}).name||"")} · ولي الأمر: ${esc(s.parentName)} <span dir="ltr">${esc(s.parentPhone)}</span></span></span></span>
+      <span class="flex flex-wrap gap-2 items-center">
+        <select id="approveBus-${esc(s.id)}" class="inp !w-auto !py-1" aria-label="تعيين باص عند الاعتماد">
+          <option value="">بلا باص بعد</option>${activeOnly(t.buses).map(b=>`<option value="${esc(b.id)}">${esc(b.plate)}</option>`).join("")}
+        </select>
+        <button class="btn !py-1 text-xs" onclick="approveStudent('${esc(s.id)}')">اعتماد</button>
+        <button class="btn2 !py-1 text-xs" onclick="editStudent('${esc(s.id)}')">مراجعة وتعديل</button>
+        <button class="btnArchive !py-1 !px-2 text-xs" onclick="archiveEntity('student','${esc(s.id)}','${esc(t.id)}')">رفض بالأرشفة</button>
+      </span></div>`).join("")||'<p class="text-slate-500 text-sm">لا طلبات معلقة.</p>'}</div>
+    <div class="card"><div class="flex justify-between mb-3"><h3 class="font-black text-white">الطلاب المعتمدون</h3>
+    <button class="btn" onclick="editStudent()">+ طالب مباشرة</button></div>
+    <p class="text-xs text-slate-400 mb-2">إضافة الطلاب بخيارين: تضيفه أنت كمؤسسة أو فرد مباشرة هنا فيُعتمد فوراً، أو يطلب ولي الأمر تسجيل ابنه من بوابته فيصلك طلباً معلقاً أعلاه لاعتماده.</p>
+    ${approvedStudents(t).map(s=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+      <span class="flex items-center gap-2">${personAvatar(s.name,s.photoUrl,"w-10 h-10")}<span class="font-bold text-white">${esc(s.name)}</span></span>
+      <span>${esc(s.grade||"")}</span>
       <span>${esc((t.schools.find(x=>x.id===s.schoolId)||{}).name||"")}</span>
       <span>ولي الأمر: ${esc(s.parentName)} <span dir="ltr">${esc(s.parentPhone)}</span></span>
       <span>مستحق الشهر: ${money(studentMonthDue(t,s,today().slice(0,7)))} ر.س${s.exempt?" (معفى)":""}</span>
-      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editStudent('${s.id}')">تعديل</button>${archiveBtn("student",s.id,t.id)}</span></div>`).join("")}</div>`;
+      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="showStudentCard('${esc(s.id)}')">بطاقة</button>
+      <button class="btn2 !py-1 text-xs" onclick="editStudent('${esc(s.id)}')">تعديل</button>${archiveBtn("student",s.id,t.id)}</span></div>`).join("")||'<p class="text-slate-500 text-sm">لا طلاب معتمدين بعد.</p>'}</div>`;
   if(tenantTab==="route") body=routePanel(t);
   if(tenantTab==="finance") body=financePanel(t);
   if(tenantTab==="holidays") body=`<div class="card"><div class="flex justify-between mb-3"><h3 class="font-black text-white">الإجازات الرسمية</h3>
@@ -686,8 +853,11 @@ function viewTenant(){
     </select></span></div>
   ${expiryAlert(t)}
   ${tenantBanner(t)}
-  <nav class="flex gap-2 overflow-x-auto pb-1">${tabs.map(x=>`<button class="tab ${tenantTab===x[0]?"active":""}" onclick="tenantTab='${x[0]}';render()">${x[1]}</button>`).join("")}</nav>
-  ${body}`;
+  ${academicYearSwitcher()}
+  ${selectedAcademicYear() && selectedAcademicYear().id!==state.settings.currentAcademicYearId
+    ? archivedYearReadonlyPanel(t,selectedAcademicYear())
+    : `<nav class="flex gap-2 overflow-x-auto pb-1">${tabs.map(x=>`<button class="tab ${tenantTab===x[0]?"active":""}" onclick="tenantTab='${x[0]}';render()">${x[1]}</button>`).join("")}</nav>
+  ${body}`}`;
 }
 function markNoteRead(id){ const n=tenant().notes.find(x=>x.id===id); if(n)n.read=true; save(); render(); }
 
@@ -833,7 +1003,7 @@ function saveTenantAd(e,id){ e.preventDefault(); const f=new FormData(e.target),
 /* ---------- المالية ---------- */
 function financePanel(t){
   const m=today().slice(0,7), d=t.discounts;
-  const rows=activeOnly(t.students).map(s=>{
+  const rows=approvedStudents(t).map(s=>{
     const due=studentMonthDue(t,s,m);
     const paid=activePayments(t).filter(p=>p.studentId===s.id&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0);
     const refunded=activePayments(t).filter(p=>p.studentId===s.id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
@@ -908,7 +1078,7 @@ function orderRoute(start, stops, end){ // أقرب جار لأسرع مسار �
 }
 function routeData(t,bus){
   const school=t.schools.find(s=>s.id===bus.schoolId)||{name:"المدرسة",lat:24.7136,lng:46.6753};
-  const stops=activeOnly(t.students).filter(s=>s.busId===bus.id)
+  const stops=approvedStudents(t).filter(s=>s.busId===bus.id)
     .map(s=>({id:s.id,label:s.name,lat:parseFloat(s.homeLat),lng:parseFloat(s.homeLng)}))
     .filter(s=>isFinite(s.lat)&&isFinite(s.lng));
   const depot={label:"نقطة الانطلاق",lat:parseFloat(bus.depotLat),lng:parseFloat(bus.depotLng)};
@@ -958,7 +1128,7 @@ function viewDriver(){
   const t=tenant(); if(!t||!activeOnly(t.drivers).length) return '<div class="card">لا سائقين نشطين بعد.</div>';
   const driver=activeOnly(t.drivers)[0], bus=activeOnly(t.buses).find(b=>b.id===driver.busId)||activeOnly(t.buses)[0];
   const day=today(), att=t.attendance[day]||{};
-  const students=bus?activeOnly(t.students).filter(s=>s.busId===bus.id):[];
+  const students=bus?approvedStudents(t).filter(s=>s.busId===bus.id):[];
   return `<h2 class="text-2xl font-black text-white">مرحباً ${esc(driver.name)} 🚌</h2>
   ${tenantBanner(t)}
   ${isHoliday(day,t.holidays)?'<div class="card text-amber-300">اليوم عطلة؛ لا رحلات.</div>':""}
@@ -1014,7 +1184,8 @@ function toggleBoarding(studentId){
 function viewParent(){
   const t=tenant(); if(!t) return '<div class="card">لا بيانات بعد.</div>';
   const phone=localStorage.getItem("smartBusParentPhone")||"0551112233";
-  const kids=activeOnly(t.students).filter(s=>s.parentPhone===phone);
+  const kids=approvedStudents(t).filter(s=>s.parentPhone===phone);
+  const pendingKids=pendingStudents(t).filter(s=>s.parentPhone===phone);
   const m=today().slice(0,7), day=today(), att=t.attendance[day]||{};
   return `<h2 class="text-2xl font-black text-white">بوابة ولي الأمر</h2>
   ${tenantBanner(t)}
@@ -1024,6 +1195,25 @@ function viewParent(){
     <button class="btn" onclick="localStorage.setItem('smartBusParentPhone',document.getElementById('parentPhone').value.trim());render()">عرض أبنائي</button></div>
     <p class="text-xs text-slate-500 mt-2">إنتاجياً يدخل ولي الأمر بحساب بريد وكلمة مرور ويرى أبناءه فقط بقواعد Firestore.</p>
   </div>
+  <div class="card">
+    <h3 class="font-black text-white mb-2">طلب تسجيل ابن جديد</h3>
+    <p class="text-xs text-slate-400 mb-3">يصل طلبك إلى ${esc(t.name)} معلقاً، ولا يظهر ابنك في المسارات والحضور والمالية إلا بعد اعتماد المشترك.</p>
+    <form onsubmit="requestStudentRegistration(event)" class="grid sm:grid-cols-2 gap-3">
+      <div><label class="lbl">اسم الطالب</label><input required class="inp" name="name"></div>
+      <div><label class="lbl">الصف / المرحلة</label><input class="inp" name="grade" placeholder="مثال: الرابع الابتدائي"></div>
+      <div><label class="lbl">المدرسة</label><select required class="inp" name="schoolId">${activeOnly(t.schools).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select></div>
+      <div><label class="lbl">اسم ولي الأمر</label><input required class="inp" name="parentName"></div>
+      <div><label class="lbl">جوال ولي الأمر</label><input required class="inp" name="parentPhone" dir="ltr" value="${esc(phone)}"></div>
+      <div><label class="lbl">بريد ولي الأمر</label><input class="inp" name="parentEmail" type="email"></div>
+      <div><label class="lbl">عرض المنزل</label><input class="inp" name="homeLat" type="number" step="any" value="24.72"></div>
+      <div><label class="lbl">طول المنزل</label><input class="inp" name="homeLng" type="number" step="any" value="46.68"></div>
+      <div class="sm:col-span-2">${personPhotoField("")}</div>
+      <button class="btn sm:col-span-2">إرسال طلب التسجيل للمشترك</button>
+    </form>
+  </div>
+  ${pendingKids.map(s=>`<div class="card border-amber-600/60"><div class="flex items-center gap-3">${personAvatar(s.name,s.photoUrl,"w-12 h-12")}
+    <div><b class="text-white">${esc(s.name)}</b><div class="text-sm text-amber-300">طلب التسجيل معلق بانتظار اعتماد ${esc(t.name)}</div>
+    <div class="text-xs text-slate-400">${esc(s.grade||"")} · ${esc((t.schools.find(x=>x.id===s.schoolId)||{}).name||"")} · قُدّم ${esc((s.requestedAt||"").slice(0,10))}</div></div></div></div>`).join("")}
   ${kids.map(s=>{
     const bus=activeOnly(t.buses).find(b=>b.id===s.busId), school=t.schools.find(x=>x.id===s.schoolId);
     const due=studentMonthDue(t,s,m);
@@ -1031,7 +1221,7 @@ function viewParent(){
              -activePayments(t).filter(p=>p.studentId===s.id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
     return `<div class="card">
       <div class="flex flex-wrap justify-between gap-2">
-        <h3 class="font-black text-white text-lg">${esc(s.name)}</h3>
+        <h3 class="font-black text-white text-lg flex items-center gap-2">${personAvatar(s.name,s.photoUrl,"w-11 h-11")}${esc(s.name)}</h3>
         <span class="${att[s.id]?"text-emerald-400":"text-amber-300"} font-bold">${att[s.id]?"✓ ركب الباص اليوم":"لم يؤكد ركوبه بعد"}</span>
       </div>
       <p class="text-sm text-slate-300 mt-1">${esc(school?school.name:"")} · باص ${esc(bus?bus.plate:"—")}
@@ -1040,17 +1230,183 @@ function viewParent(){
         <span>رسوم ${m}: <b class="text-white">${money(due)} ر.س</b> — ${due===0?"معفى":net>=due?"مسددة ✓":"مستحقة"}</span>
         ${due>0&&net<due?`<button class="btn !py-1 text-sm" onclick="payMonth('${s.id}')">سداد الشهر كاملاً</button>`:""}
       </div>
+      <button class="btn2 !py-1 text-xs mt-3" onclick="showStudentCard('${esc(s.id)}')">بطاقة الطالب</button>
       <form onsubmit="sendNote(event,'${s.id}')" class="flex gap-2 mt-3">
         <input required class="inp" name="text" placeholder="ملاحظة لإدارة النقل…">
         <button class="btn2">إرسال</button>
       </form>
-    </div>`;}).join("")||'<div class="card text-amber-300">لا أبناء مرتبطين بهذا الرقم لدى هذا المشترك.</div>'}
+    </div>`;}).join("")||(pendingKids.length?'':'<div class="card text-amber-300">لا أبناء معتمدين مرتبطين بهذا الرقم لدى هذا المشترك؛ يمكنك طلب تسجيل ابن جديد أعلاه.</div>')}
   ${kids.length?routePanel(t):""}`;
 }
 function sendNote(e,studentId){
   e.preventDefault(); const t=tenant(), s=t.students.find(x=>x.id===studentId);
   t.notes.push({id:uid("n"),studentId,from:s?s.parentName:"ولي أمر",text:new FormData(e.target).get("text"),read:false,at:today()});
   save(); render(); alert("أُرسلت ملاحظتك إلى إدارة النقل.");
+}
+
+
+/* ---------- طلبات تسجيل الطلاب وبطاقات الطالب والسائق ---------- */
+function requestStudentRegistration(e){
+  e.preventDefault(); const t=tenant(), f=new FormData(e.target);
+  const student={id:uid("st"),name:f.get("name"),grade:f.get("grade")||"",schoolId:f.get("schoolId"),busId:"",
+    parentName:f.get("parentName"),parentPhone:f.get("parentPhone"),parentEmail:f.get("parentEmail")||"",
+    homeLat:parseFloat(f.get("homeLat")),homeLng:parseFloat(f.get("homeLng")),photoUrl:f.get("photoUrl")||"",
+    status:"pending",source:"parent",requestedAt:new Date().toISOString(),
+    earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false};
+  t.students.push(student);
+  localStorage.setItem("smartBusParentPhone",student.parentPhone);
+  save(); render();
+  alert("أُرسل طلب تسجيل "+student.name+" إلى "+t.name+"، وهو معلق حتى اعتماد المشترك.");
+}
+function approveStudent(id){
+  const t=tenant(), s=t.students.find(x=>x.id===id);
+  if(!s||s.status!=="pending") return;
+  if(!limitCheck(t,"students")) return;
+  const busSelect=document.getElementById("approveBus-"+id);
+  if(busSelect) s.busId=busSelect.value||"";
+  if(!confirm(`اعتماد تسجيل الطالب ${s.name}؟ سيظهر بعدها في المسارات والحضور والمالية.`)) return;
+  s.status="approved"; s.approvedAt=new Date().toISOString();
+  save(); render();
+}
+const PERSON_IMG_MAX_BYTES=100*1024, PERSON_IMG_SIZE=600;
+function initialsOf(name){
+  return String(name||"؟").trim().split(/\s+/).slice(0,2).map(x=>x[0]||"").join("")||"؟";
+}
+function personAvatar(name,photoUrl,sizeClass){
+  if(photoUrl) return `<img src="${esc(photoUrl)}" alt="صورة ${esc(name)}" class="${sizeClass||"w-12 h-12"} rounded-full object-cover border border-slate-600 shrink-0">`;
+  return `<span class="${sizeClass||"w-12 h-12"} rounded-full bg-emerald-700 text-white font-black flex items-center justify-center shrink-0" aria-label="صورة افتراضية">${esc(initialsOf(name))}</span>`;
+}
+function personPhotoField(v){
+  const isData=typeof v==="string" && v.startsWith("data:image/");
+  return `<div class="space-y-2">
+    <label class="lbl">الصورة الشخصية (اختياري)</label>
+    <p class="text-xs text-slate-400">الأبعاد الموصى بها: مربعة <b class="text-slate-200">600×600 بكسل</b> (نسبة 1:1). تُضغط الصورة المرفوعة تلقائياً إلى 600×600 كحد أقصى وحجم <b class="text-slate-200">100KB</b> حفاظاً على المجانية. عند عدم وجود صورة تظهر صورة افتراضية بالأحرف الأولى.</p>
+    <div class="flex items-center gap-3">
+      <span class="personPhotoPreview">${v?`<img src="${esc(v)}" alt="معاينة الصورة" class="w-16 h-16 rounded-full object-cover border border-slate-600">`:`<span class="w-16 h-16 rounded-full bg-slate-700 text-slate-300 font-black flex items-center justify-center">؟</span>`}</span>
+      <input type="file" accept="image/*" class="inp" onchange="handlePersonPhoto(this)" aria-label="رفع الصورة من الجهاز">
+    </div>
+    <p class="personPhotoInfo text-xs text-slate-400">${v?(isData?"صورة مرفوعة من الجهاز.":"صورة من رابط."):""}</p>
+    <label class="lbl">أو رابط الصورة</label>
+    <input class="inp" name="photoUrl" type="text" inputmode="url" value="${esc(v??"")}" placeholder="https://…">
+  </div>`;
+}
+function handlePersonPhoto(input){
+  const file=input.files && input.files[0];
+  const box=input.closest("div.space-y-2") || input.parentElement.parentElement;
+  const info=box.querySelector(".personPhotoInfo");
+  const preview=box.querySelector(".personPhotoPreview");
+  const urlInput=box.querySelector('[name="photoUrl"]');
+  if(!file) return;
+  if(!file.type || !file.type.startsWith("image/")){
+    alert("الملف المختار ليس صورة. اختر ملف صورة مثل JPG أو PNG أو WebP.");
+    input.value=""; return;
+  }
+  const objectUrl=URL.createObjectURL(file);
+  const img=new Image();
+  img.onload=()=>{
+    try{
+      const origW=img.naturalWidth, origH=img.naturalHeight;
+      const side=Math.min(origW,origH), sx=(origW-side)/2, sy=(origH-side)/2;
+      let size=Math.min(side,PERSON_IMG_SIZE), dataUrl="", out=size;
+      for(let attempt=0; attempt<12; attempt++){
+        out=Math.max(1,Math.round(size));
+        const canvas=document.createElement("canvas");
+        canvas.width=out; canvas.height=out;
+        const ctx=canvas.getContext("2d");
+        ctx.fillStyle="#ffffff"; ctx.fillRect(0,0,out,out);
+        ctx.drawImage(img,sx,sy,side,side,0,0,out,out);
+        let quality=0.85;
+        dataUrl=canvas.toDataURL("image/jpeg",quality);
+        while(dataUrlBytes(dataUrl)>PERSON_IMG_MAX_BYTES && quality>0.3){
+          quality=Math.max(0.3,quality-0.1);
+          dataUrl=canvas.toDataURL("image/jpeg",quality);
+        }
+        if(dataUrlBytes(dataUrl)<=PERSON_IMG_MAX_BYTES) break;
+        size*=0.85;
+      }
+      const bytes=dataUrlBytes(dataUrl);
+      if(bytes>PERSON_IMG_MAX_BYTES){
+        alert("تعذر ضغط الصورة إلى 100KB. اختر صورة أصغر أو أقرب إلى 600×600 بكسل.");
+        input.value=""; return;
+      }
+      urlInput.value=dataUrl;
+      preview.innerHTML="";
+      const pv=document.createElement("img");
+      pv.src=dataUrl; pv.alt="معاينة الصورة";
+      pv.className="w-16 h-16 rounded-full object-cover border border-slate-600";
+      preview.appendChild(pv);
+      info.textContent=`${file.name}: الأصلية ${origW}×${origH} بكسل (${formatKB(file.size)}) ← بعد القص والضغط ${out}×${out} بكسل (${formatKB(bytes)}). ستُحفظ مع البطاقة عند الضغط على حفظ.`;
+    }catch(e){
+      alert("تعذرت قراءة الصورة أو ضغطها. جرّب صورة أخرى بصيغة JPG أو PNG.");
+      input.value="";
+    }finally{ URL.revokeObjectURL(objectUrl); }
+  };
+  img.onerror=()=>{
+    URL.revokeObjectURL(objectUrl);
+    alert("تعذرت قراءة الصورة. اختر ملف صورة صالحاً مثل JPG أو PNG أو WebP.");
+    input.value="";
+  };
+  img.src=objectUrl;
+}
+function personCardHtml(title,person,rows){
+  return `<div id="personCard" style="font-family:system-ui,'Segoe UI',Tahoma,Arial,sans-serif;background:#ffffff;color:#0f172a;border:2px solid #059669;border-radius:16px;padding:20px;max-width:520px;margin:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #d1fae5;padding-bottom:10px">
+      <div><div style="font-size:22px;font-weight:900">🚌 حافلتي الذكية</div><div style="color:#047857;font-weight:700">${esc(title)}</div></div>
+      <div style="text-align:center">${person.photoUrl
+        ? `<img src="${esc(person.photoUrl)}" alt="صورة ${esc(person.name)}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;border:3px solid #059669">`
+        : `<div style="width:96px;height:96px;border-radius:50%;background:#047857;color:#fff;font-size:34px;font-weight:900;display:flex;align-items:center;justify-content:center">${esc(initialsOf(person.name))}</div>`}</div>
+    </div>
+    <div style="font-size:24px;font-weight:900;margin:14px 0 8px">${esc(person.name)}</div>
+    <table style="width:100%;border-collapse:collapse;font-size:15px">
+      ${rows.filter(r=>r[1]).map(r=>`<tr><td style="padding:7px 4px;color:#64748b;border-top:1px solid #e2e8f0;width:38%">${esc(r[0])}</td><td style="padding:7px 4px;font-weight:700;border-top:1px solid #e2e8f0">${esc(r[1])}</td></tr>`).join("")}
+    </table>
+    <div style="color:#94a3b8;font-size:12px;margin-top:12px">بطاقة تعريفية من منصة حافلتي الذكية — ${esc(today())}</div>
+  </div>`;
+}
+function openPersonCard(title,person,rows){
+  const card=personCardHtml(title,person,rows);
+  openModal(title,`<div class="bg-slate-900 rounded-2xl p-3">${card}</div>
+    <button class="btn w-full mt-3" onclick="printPersonCard()">طباعة / حفظ PDF من المتصفح</button>`);
+}
+function printPersonCard(){
+  const card=document.getElementById("personCard");
+  if(!card) return;
+  const w=window.open("","_blank");
+  if(!w){ alert("اسمح بالنوافذ المنبثقة لطباعة البطاقة أو حفظها PDF."); return; }
+  w.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>بطاقة حافلتي الذكية</title></head><body style="margin:24px">${card.outerHTML}<script>window.onload=()=>window.print()<\/script></body></html>`);
+  w.document.close();
+}
+function showStudentCard(id){
+  const t=tenant(), s=t.students.find(x=>x.id===id); if(!s) return;
+  const school=t.schools.find(x=>x.id===s.schoolId), bus=t.buses.find(x=>x.id===s.busId);
+  const driver=bus?t.drivers.find(x=>x.id===bus.driverId):null;
+  const m=today().slice(0,7), due=studentMonthDue(t,s,m);
+  const net=activePayments(t).filter(p=>p.studentId===s.id&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
+           -activePayments(t).filter(p=>p.studentId===s.id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
+  const year=currentAcademicYear();
+  openPersonCard("بطاقة طالب",s,[
+    ["المدرسة",school?school.name:""],["الصف / المرحلة",s.grade||""],
+    ["الباص",bus?bus.plate:"لم يُعيَّن بعد"],["السائق",driver?driver.name:""],
+    ["ولي الأمر",s.parentName||""],["رقم التواصل",s.parentPhone||""],
+    ["حالة الاشتراك",s.status==="pending"?"طلب تسجيل معلق":s.archived?"مؤرشف":"معتمد"],
+    ["حالة السداد",s.status==="pending"?"تبدأ بعد الاعتماد":due===0?"معفى / لا مستحق":net>=due?"مسدد شهر "+m:"مستحق "+money(due-net)+" ر.س عن "+m],
+    ["السنة الدراسية",year?(year.name+" · "+year.startsAt+" ← "+year.endsAt):""],
+    ["المشترك",t.name]
+  ]);
+}
+function showDriverCard(id){
+  const t=tenant(), d=t.drivers.find(x=>x.id===id); if(!d) return;
+  const bus=t.buses.find(x=>x.id===d.busId), school=bus?t.schools.find(x=>x.id===bus.schoolId):null;
+  const year=currentAcademicYear();
+  openPersonCard("بطاقة سائق",d,[
+    ["رقم التواصل",d.phone||""],["البريد",d.email||""],
+    ["الباص",bus?bus.plate:"لم يُعيَّن بعد"],
+    ["المسار / المدرسة",school?school.name:""],
+    ["عدد الطلاب على الباص",bus?String(approvedStudents(t).filter(s=>s.busId===bus.id).length):""],
+    ["الحالة",d.archived?"مؤرشف":(d.status||"نشط")],
+    ["السنة الدراسية",year?(year.name+" · "+year.startsAt+" ← "+year.endsAt):""],
+    ["المشترك",t.name]
+  ]);
 }
 
 /* ---------- نماذج التحرير ---------- */
@@ -1157,25 +1513,29 @@ function saveBus(e,id){ e.preventDefault(); const f=new FormData(e.target), t=te
   save(); closeModal(); render(); }
 function editDriver(id){
   const t=tenant(); if(!id&&!limitCheck(t,"drivers"))return;
-  const d=t.drivers.find(x=>x.id===id)||{name:"",phone:"",email:"",busId:""};
+  const d=t.drivers.find(x=>x.id===id)||{name:"",phone:"",email:"",busId:"",photoUrl:"",status:"نشط"};
   openModal(id?"تعديل سائق":"سائق جديد",`<form onsubmit="saveDriver(event,'${id||""}')" class="space-y-3">
     ${field("الاسم","name",d.name,"text","required")}${field("الجوال","phone",d.phone)}
     ${field("البريد (لحساب الدخول)","email",d.email,"email")}
     <div><label class="lbl">الباص</label><select class="inp" name="busId"><option value="">بلا باص</option>${activeOnly(t.buses).map(b=>`<option value="${b.id}" ${b.id===d.busId?"selected":""}>${esc(b.plate)}</option>`).join("")}</select></div>
+    <div><label class="lbl">الحالة</label><select class="inp" name="status">${["نشط","إجازة","موقوف"].map(x=>`<option ${x===(d.status||"نشط")?"selected":""}>${x}</option>`).join("")}</select></div>
+    ${personPhotoField(d.photoUrl||"")}
     <button class="btn w-full">حفظ</button></form>`);
 }
 function saveDriver(e,id){ e.preventDefault(); const f=new FormData(e.target), t=tenant();
-  const data={name:f.get("name"),phone:f.get("phone"),email:f.get("email"),busId:f.get("busId")};
+  const data={name:f.get("name"),phone:f.get("phone"),email:f.get("email"),busId:f.get("busId"),status:f.get("status")||"نشط",photoUrl:f.get("photoUrl")||""};
   if(id) Object.assign(t.drivers.find(d=>d.id===id),data);
   else t.drivers.push(Object.assign({id:uid("d")},data));
   save(); closeModal(); render(); }
 function editStudent(id){
   const t=tenant(); if(!id&&!limitCheck(t,"students"))return;
-  const s=t.students.find(x=>x.id===id)||{name:"",schoolId:activeOnly(t.schools)[0]?.id||"",busId:activeOnly(t.buses)[0]?.id||"",
+  const s=t.students.find(x=>x.id===id)||{name:"",grade:"",photoUrl:"",schoolId:activeOnly(t.schools)[0]?.id||"",busId:activeOnly(t.buses)[0]?.id||"",
     parentName:"",parentPhone:"",parentEmail:"",homeLat:24.72,homeLng:46.68,
     earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false};
   openModal(id?"تعديل طالب":"طالب جديد",`<form onsubmit="saveStudent(event,'${id||""}')" class="space-y-3">
+    ${s.status==="pending"?'<p class="text-sm text-amber-300">طلب تسجيل من ولي الأمر معلق؛ راجع البيانات ثم اعتمده من قائمة الطلاب ليظهر في المسارات والحضور.</p>':""}
     ${field("اسم الطالب","name",s.name,"text","required")}
+    ${field("الصف / المرحلة","grade",s.grade||"")}
     <div><label class="lbl">المدرسة</label><select class="inp" name="schoolId">${activeOnly(t.schools).map(x=>`<option value="${x.id}" ${x.id===s.schoolId?"selected":""}>${esc(x.name)}</option>`).join("")}</select></div>
     <div><label class="lbl">الباص</label><select class="inp" name="busId">${activeOnly(t.buses).map(x=>`<option value="${x.id}" ${x.id===s.busId?"selected":""}>${esc(x.plate)}</option>`).join("")}</select></div>
     ${field("اسم ولي الأمر","parentName",s.parentName)}
@@ -1186,6 +1546,7 @@ function editStudent(id){
     <label class="flex gap-2 items-center text-sm"><input type="checkbox" name="earlyBird" ${s.earlyBird?"checked":""}> تسجيل مبكر</label>
     <label class="flex gap-2 items-center text-sm"><input type="checkbox" name="fullTermPaid" ${s.fullTermPaid?"checked":""}> سداد كامل للفصل</label>
     <label class="flex gap-2 items-center text-sm"><input type="checkbox" name="exempt" ${s.exempt?"checked":""}> إعفاء كامل (لا يعفى شهر مدفوع قبل استرداده)</label>
+    ${personPhotoField(s.photoUrl||"")}
     <button class="btn w-full">حفظ</button></form>`);
 }
 function saveStudent(e,id){ e.preventDefault(); const f=new FormData(e.target), t=tenant();
@@ -1193,13 +1554,13 @@ function saveStudent(e,id){ e.preventDefault(); const f=new FormData(e.target), 
   const netPaid=id ? activePayments(t).filter(p=>p.studentId===id&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
                    - activePayments(t).filter(p=>p.studentId===id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0) : 0;
   if(f.get("exempt") && netPaid>0){ alert("منع: لا يمكن إعفاء شهر مدفوع قبل استرداد قيمته من المالية."); return; }
-  const data={name:f.get("name"),schoolId:f.get("schoolId"),busId:f.get("busId"),
+  const data={name:f.get("name"),grade:f.get("grade")||"",photoUrl:f.get("photoUrl")||"",schoolId:f.get("schoolId"),busId:f.get("busId"),
     parentName:f.get("parentName"),parentPhone:f.get("parentPhone"),parentEmail:f.get("parentEmail"),
     homeLat:parseFloat(f.get("homeLat")),homeLng:parseFloat(f.get("homeLng")),
     permanentDiscountPct:parseFloat(f.get("permanentDiscountPct"))||0,
     earlyBird:!!f.get("earlyBird"),fullTermPaid:!!f.get("fullTermPaid"),exempt:!!f.get("exempt")};
   if(id) Object.assign(t.students.find(s=>s.id===id),data);
-  else t.students.push(Object.assign({id:uid("st")},data));
+  else t.students.push(Object.assign({id:uid("st"),status:"approved",source:"tenant",approvedAt:new Date().toISOString()},data));
   save(); closeModal(); render(); }
 function editHoliday(){
   openModal("إجازة رسمية جديدة",`<form onsubmit="saveHoliday(event)" class="space-y-3">
