@@ -8,22 +8,49 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
-  body{font-family:system-ui,'Segoe UI',Tahoma,Arial,sans-serif;background:#0f172a;color:#e2e8f0}
-  .card{background:#1e293b;border:1px solid #334155;border-radius:1rem;padding:1rem}
-  .btn{background:#059669;color:#fff;font-weight:700;padding:.55rem 1rem;border-radius:.75rem}
-  .btn:hover{background:#047857}.btn2{background:#334155;color:#e2e8f0;font-weight:700;padding:.55rem 1rem;border-radius:.75rem}
-  .btnArchive{background:#b45309;color:#fff;font-weight:700;padding:.45rem .8rem;border-radius:.65rem}.btnArchive:hover{background:#92400e}
-  .inp{width:100%;background:#0f172a;border:1px solid #475569;border-radius:.65rem;padding:.5rem .7rem;color:#fff}
-  .lbl{font-size:.75rem;color:#94a3b8;display:block;margin-bottom:.25rem}
-  .tab{padding:.5rem .9rem;border-radius:.75rem;background:#1e293b;border:1px solid #334155;font-weight:700;font-size:.85rem;white-space:nowrap}
-  .tab.active{background:#059669;color:#fff;border-color:#059669}
-  #map{height:340px;border-radius:1rem;z-index:0}
+  :root{--ink:#173f35;--teal:#0e7c66;--teal-dark:#0a5f4f;--amber:#f2a93b;--cream:#fff8ee;--sand:#fdf1dd;--muted:#5f7268;--line:#ead9bd}
+  body{font-family:'Segoe UI',system-ui,Tahoma,Arial,sans-serif;background:linear-gradient(180deg,#fff8ee 0,#fdf3e3 55%,#fffaf2 100%);color:var(--ink);line-height:1.7}
+  .card{background:#fff;border:1px solid var(--line);border-radius:1.4rem;padding:1.25rem;box-shadow:0 10px 30px rgba(23,63,53,.07)}
+  .btn{background:var(--teal);color:#fff;font-weight:800;padding:.65rem 1.2rem;border-radius:999px;box-shadow:0 6px 16px rgba(14,124,102,.25);transition:.2s}
+  .btn:hover{background:var(--teal-dark);transform:translateY(-1px)}
+  .btn2{background:#fff;color:var(--ink);border:1.5px solid var(--line);font-weight:800;padding:.6rem 1.1rem;border-radius:999px;transition:.2s}
+  .btn2:hover{border-color:var(--amber);background:var(--sand)}
+  .btnArchive{background:#b45309;color:#fff;font-weight:700;padding:.45rem .9rem;border-radius:999px}.btnArchive:hover{background:#92400e}
+  .inp{width:100%;background:#fffdf8;border:1.5px solid var(--line);border-radius:.9rem;padding:.6rem .85rem;color:var(--ink)}
+  .inp:focus{outline:2px solid rgba(242,169,59,.55);border-color:var(--amber)}
+  .lbl{font-size:.8rem;color:var(--muted);font-weight:700;display:block;margin-bottom:.3rem}
+  .tab{padding:.55rem 1rem;border-radius:999px;background:#fff;border:1.5px solid var(--line);font-weight:800;font-size:.85rem;white-space:nowrap;color:var(--ink)}
+  .tab.active{background:var(--teal);color:#fff;border-color:var(--teal)}
+  #map{height:340px;border-radius:1.4rem;z-index:0;border:1px solid var(--line)}
   .adBanner{aspect-ratio:728/160;max-height:180px}
   @media(max-width:640px){.adBanner{aspect-ratio:320/110}}
+  /* تحويل ألوان الواجهات الداخلية للغة الدافئة الموحدة */
+  .text-white{color:var(--ink)!important}.text-slate-200,.text-slate-300{color:#33534a!important}
+  .text-slate-400,.text-slate-500{color:var(--muted)!important}
+  .border-slate-700,.border-slate-600{border-color:var(--line)!important}
+  .bg-slate-900\/60,.bg-slate-900{background:#fffdf8!important}
+  .bg-slate-700{background:var(--sand)!important}
+  .text-emerald-300,.text-emerald-400{color:var(--teal)!important}
+  .text-cyan-300{color:#0e7490!important}.text-amber-300{color:#b45309!important}
+  header.siteHeader{background:rgba(255,248,238,.92)!important;backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .hero{background:radial-gradient(600px 300px at 85% 0,rgba(242,169,59,.28),transparent 60%),radial-gradient(500px 280px at 10% 100%,rgba(14,124,102,.16),transparent 60%),linear-gradient(135deg,#fffdf8,#fdf1dd);border:1px solid var(--line);border-radius:2rem;padding:2.2rem 1.4rem;box-shadow:0 18px 40px rgba(23,63,53,.08)}
+  .liveBadge{display:inline-flex;align-items:center;gap:.4rem;background:#fee2e2;color:#b91c1c;font-weight:900;font-size:.75rem;border-radius:999px;padding:.25rem .8rem}
+  .liveDot{width:.55rem;height:.55rem;border-radius:50%;background:#dc2626;animation:pulse 1.4s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,.45)}70%{box-shadow:0 0 0 8px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
+  .timeline{position:relative;padding-inline-start:1.6rem}
+  .timeline:before{content:"";position:absolute;inset-inline-start:.45rem;top:.6rem;bottom:.6rem;width:3px;border-radius:3px;background:linear-gradient(180deg,var(--amber),var(--teal))}
+  .tStep{position:relative;padding:.45rem 0}
+  .tStep:before{content:"";position:absolute;inset-inline-start:-1.6rem;top:.85rem;width:.95rem;height:.95rem;border-radius:50%;background:#fff;border:3px solid var(--amber)}
+  .tStep.done:before{background:var(--teal);border-color:var(--teal)}
+  .numBadge{display:inline-flex;align-items:center;justify-content:center;width:1.7rem;height:1.7rem;border-radius:50%;background:var(--amber);color:#fff;font-weight:900;font-size:.85rem;flex:none}
+  .featIcon{width:3.2rem;height:3.2rem;border-radius:1.1rem;background:var(--sand);display:flex;align-items:center;justify-content:center;font-size:1.6rem}
+  .ctaFinal{background:linear-gradient(135deg,var(--teal),var(--teal-dark));border-radius:2rem;padding:2.2rem 1.4rem;color:#fff;box-shadow:0 18px 40px rgba(14,124,102,.3)}
+  .ctaFinal .text-white{color:#fff!important}
+  table th{color:var(--muted)} table td,table th{padding:.55rem .4rem}
 </style>
 </head>
 <body>
-<header class="bg-slate-900/90 border-b border-slate-700 sticky top-0 z-40">
+<header class="siteHeader sticky top-0 z-40">
   <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
     <div class="flex items-center gap-3">
       <div class="text-3xl">🚌</div>
@@ -31,8 +58,8 @@
       <p class="text-xs text-slate-400">منصة إدارة النقل المدرسي للشركات والمؤسسات والأفراد</p></div>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <span id="modeBadge" class="text-xs bg-amber-500/15 text-amber-300 border border-amber-500/40 rounded-full px-3 py-1.5">وضع تجريبي محلي</span>
-      <span id="welcome" class="hidden font-bold text-emerald-300 text-sm"></span>
+      <span id="modeBadge" class="text-xs bg-amber-100 text-amber-800 border border-amber-300 rounded-full px-3 py-1.5 font-bold">وضع تجريبي محلي</span>
+      <span id="welcome" class="hidden font-black text-teal-800 text-sm bg-teal-50 border border-teal-200 rounded-full px-3 py-1.5"></span>
       <select id="roleSelect" class="inp !w-auto" onchange="switchRole(this.value)" aria-label="تبديل الدور التجريبي" title="للوضع التجريبي فقط">
         <option value="visitor">زائر</option>
         <option value="owner">مالك المنصة</option>
@@ -47,7 +74,7 @@
 
 <main class="max-w-6xl mx-auto px-4 py-5 space-y-5">
   <!-- البنر الإعلاني المستطيل -->
-  <section id="adBanner" class="adBanner w-full rounded-2xl overflow-hidden border border-slate-600 bg-gradient-to-l from-emerald-700 via-teal-700 to-cyan-800 flex items-center justify-center text-center relative"></section>
+  <section id="adBanner" class="adBanner w-full rounded-2xl overflow-hidden border shadow-lg bg-gradient-to-l from-amber-500 via-orange-400 to-teal-700 flex items-center justify-center text-center relative"></section>
 
   <div id="backupReminder"></div>
   <div id="app"></div>
@@ -229,12 +256,12 @@ function renderAd(){
   if (ad && ad.imageUrl){
     box.innerHTML = `<a href="${esc(ad.linkUrl||"#")}" target="_blank" rel="noopener" class="w-full h-full block">
       <img src="${esc(ad.imageUrl)}" alt="${esc(ad.advertiser)}" class="w-full h-full object-cover"></a>
-      <span class="absolute top-2 left-2 text-[10px] bg-black/50 text-white rounded px-2 py-0.5">إعلان</span>`;
+      <span class="absolute top-2 left-2 text-[10px] bg-black/50 rounded px-2 py-0.5" style="color:#fff">إعلان</span>`;
   } else if (ad){
     box.innerHTML = `<a href="${esc(ad.linkUrl||"#")}" target="_blank" rel="noopener" class="p-4">
       <div class="text-2xl md:text-3xl font-black text-white">${esc(ad.text)}</div>
       <div class="text-emerald-100 mt-1 font-bold">${esc(ad.advertiser)}</div></a>
-      <span class="absolute top-2 left-2 text-[10px] bg-black/50 text-white rounded px-2 py-0.5">إعلان مدفوع</span>`;
+      <span class="absolute top-2 left-2 text-[10px] bg-black/50 rounded px-2 py-0.5" style="color:#fff">إعلان مدفوع</span>`;
   } else {
     box.innerHTML = `<div class="p-4">
       <div class="text-2xl md:text-3xl font-black text-white">أعلن هنا</div>
@@ -604,36 +631,97 @@ function backupPanel(scope, tenantId){
 
 /* ---------- واجهة الزائر التسويقية ---------- */
 function viewVisitor(){
-  const feats=[["🗺️","مسارات ذكية","ترتيب أسرع مسار جمع وتوصيل مع خريطة وحساب مسافات."],
-    ["📍","تتبع لحظي","ولي الأمر يرى موقع الباص وحالة ركوب ابنه."],
-    ["💰","مالية وخصومات","رسوم شهرية وخصومات واسترداد ومتابعة متأخرين."],
-    ["🏢","متعدد المشتركين","شركات ومؤسسات وأفراد، كل مشترك معزول ببياناته."],
-    ["💾","نسخ احتياطية","نسخ JSON ومشفرة لكل مشترك وللمنصة كاملة."],
-    ["📣","بنر إعلاني","مساحة إعلانية مدفوعة تدار من لوحة مالك المنصة."]];
-  return `<section class="text-center py-6">
-    <h2 class="text-3xl md:text-4xl font-black text-white">نقل مدرسي آمن ومنظم، من نقطة الانطلاق إلى باب المدرسة</h2>
-    <p class="text-slate-300 mt-3 max-w-2xl mx-auto">اشترك كشركة نقل أو مؤسسة تعليمية أو فرد، وأدر مدارسك وباصاتك وسائقيك وطلابك وماليتك من منصة واحدة، مع بوابة لأولياء الأمور وتتبع لحظي للباص.</p>
-    <p class="text-cyan-300 font-bold mt-3">الخطة سنوية دراسية: من ${esc(schoolYear().schoolYearStart)} إلى ${esc(schoolYear().schoolYearEnd)}</p>
-    <div class="flex flex-wrap justify-center gap-2 mt-5">
-      ${demoMode?`<button class="btn" onclick="switchRole('tenant')">جرّب لوحة المشترك (تجريبي)</button>
-      <button class="btn2" onclick="switchRole('parent')">جرّب بوابة ولي الأمر (تجريبي)</button>`
-      :`<button class="btn" onclick="showLogin()">تسجيل الدخول</button>`}
-    </div></section>
-  <section class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-    ${feats.map(f=>`<div class="card"><div class="text-3xl mb-2">${f[0]}</div><h3 class="font-black text-white">${f[1]}</h3><p class="text-sm text-slate-400 mt-1">${f[2]}</p></div>`).join("")}
+  const morning=["الحافلة في طريقها إلى منزلكم","الحافلة قريبة، استعدوا للنزول","ركب الطالب الحافلة","الطالب في الطريق إلى المدرسة مع وقت الوصول المتوقع","وصل الطالب إلى المدرسة بأمان"];
+  const evening=["تحركت الحافلة من المدرسة","الطالب في الطريق إلى المنزل مع وقت الوصول المتوقع","الحافلة قريبة من المنزل","نزل الطالب ووصل إلى البيت بأمان"];
+  const feats=[["📍","مشاهدة لحظية","تابع موقع الحافلة على الخريطة لحظة بلحظة من الجوال."],
+    ["🔔","إشعارات اطمئنان","تنبيهات في كل خطوة من الجولة صباحاً ومساءً."],
+    ["📝","طلبات الغياب","طلب غياب أو تأخير من بوابة ولي الأمر دون مكالمات."],
+    ["🚨","تنبيهات الطوارئ","إشعار فوري للأهل والإدارة عند أي طارئ في الطريق."],
+    ["🗺️","مسارات ذكية","ترتيب أسرع مسار جمع وتوصيل مع حساب المسافات والأوقات."],
+    ["📊","تقارير واضحة","حضور ومالية واشتراكات وتقارير للمدارس والشركات."]];
+  const steps=(arr)=>arr.map((s,i)=>`<li class="flex items-start gap-3 py-1.5"><span class="numBadge">${i+1}</span><span class="text-slate-300">${s}</span></li>`).join("");
+  return `<section class="hero">
+    <div class="grid lg:grid-cols-2 gap-8 items-center">
+      <div>
+        <span class="liveBadge"><span class="liveDot"></span> تتبع مباشر لرحلة الطالب</span>
+        <h2 class="text-3xl md:text-5xl font-black leading-snug mt-4">جولة ابنك من باب البيت<br>إلى باب المدرسة… <span style="color:var(--teal)">بأمان واطمئنان</span></h2>
+        <p class="text-slate-300 mt-4 text-lg">منصة اشتراكات لإدارة النقل المدرسي للشركات والمؤسسات والأفراد: مدارس وباصات وسائقون وطلاب ومسارات ومالية، وبوابة أهل ترى كل خطوة.</p>
+        <p class="font-black mt-3" style="color:#b45309">الخطة سنوية دراسية: من ${esc(schoolYear().schoolYearStart)} إلى ${esc(schoolYear().schoolYearEnd)}</p>
+        <div class="flex flex-wrap gap-3 mt-6">
+          ${demoMode?`<button class="btn" onclick="switchRole('parent')">جرّب بوابة الأهل</button>
+          <button class="btn2" onclick="switchRole('tenant')">جرّب لوحة المشترك</button>`
+          :`<button class="btn" onclick="showLogin()">تسجيل الدخول</button>
+          <a class="btn2" href="#plans">اطلب الاشتراك</a>`}
+        </div>
+      </div>
+      <div class="card !p-6">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-black text-lg">🚌 جولة اليوم — رحلة الصباح</h3>
+          <span class="liveBadge"><span class="liveDot"></span> مباشر</span>
+        </div>
+        <div class="timeline">
+          <div class="tStep done"><b>ركب الحافلة</b><div class="text-sm text-slate-400">من أمام المنزل، وسجّل السائق الركوب</div></div>
+          <div class="tStep done"><b>في الطريق إلى المدرسة</b><div class="text-sm text-slate-400">الوصول المتوقع خلال ١٢ دقيقة تقريباً</div></div>
+          <div class="tStep"><b>الوصول بأمان</b><div class="text-sm text-slate-400">يصل إشعار اطمئنان فور نزوله عند المدرسة</div></div>
+        </div>
+        <div class="mt-4 rounded-2xl p-3 text-sm font-bold" style="background:var(--sand)">🔔 آخر إشعار: ركب ابنك الحافلة وهو في الطريق إلى المدرسة.</div>
+      </div>
+    </div>
   </section>
+
   <section class="card">
-    <h3 class="font-black text-white text-lg mb-3">خطط الاشتراك للسنة الدراسية ${esc(schoolYear().schoolYearStart)} ← ${esc(schoolYear().schoolYearEnd)}</h3>
-    <div class="grid md:grid-cols-3 gap-3">
-    ${activeOnly(state.plans).map(p=>`<div class="bg-slate-900/60 border border-slate-700 rounded-xl p-4 text-center">
-      <div class="font-black text-white">${esc(p.name)}</div>
-      <div class="text-3xl font-black text-emerald-400 my-2">${money(p.price)} <span class="text-sm">ر.س/${esc(p.period)}</span></div>
+    <h3 class="font-black text-2xl text-center">جولتان كل يوم… وإشعارات تطمئنك في كل خطوة</h3>
+    <p class="text-center text-slate-400 mt-2">تسع لحظات اطمئنان يومياً تصل الأهل دون أن يتصلوا بأحد.</p>
+    <div class="grid md:grid-cols-2 gap-6 mt-6">
+      <div class="rounded-3xl p-5" style="background:var(--sand)">
+        <h4 class="font-black text-lg mb-2">🌅 جولة الصباح — ٥ إشعارات</h4>
+        <ol>${steps(morning)}</ol>
+      </div>
+      <div class="rounded-3xl p-5" style="background:#e6f4ef">
+        <h4 class="font-black text-lg mb-2">🌇 جولة المساء — ٤ إشعارات</h4>
+        <ol>${steps(evening)}</ol>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h3 class="font-black text-2xl text-center mb-5">كل ما يحتاجه النقل المدرسي في مكان واحد</h3>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      ${feats.map(f=>`<div class="card"><div class="featIcon mb-3">${f[0]}</div><h4 class="font-black text-lg">${f[1]}</h4><p class="text-sm text-slate-400 mt-1">${f[2]}</p></div>`).join("")}
+    </div>
+  </section>
+
+  <section class="card">
+    <h3 class="font-black text-2xl text-center">منصة واحدة… ثلاث تجارب متكاملة</h3>
+    <div class="grid md:grid-cols-3 gap-4 mt-6">
+      <div class="rounded-3xl p-5 text-center" style="background:var(--sand)"><div class="text-4xl mb-2">👨‍👩‍👧</div><h4 class="font-black text-lg">الأهل</h4><p class="text-sm text-slate-400 mt-1">مشاهدة لحظية، إشعارات اطمئنان، طلبات غياب، وسداد الرسوم.</p></div>
+      <div class="rounded-3xl p-5 text-center" style="background:#e6f4ef"><div class="text-4xl mb-2">🧑‍✈️</div><h4 class="font-black text-lg">السائقون</h4><p class="text-sm text-slate-400 mt-1">مسار مرتب بأسرع طريق، تأكيد ركوب، وبث موقع أثناء الرحلة.</p></div>
+      <div class="rounded-3xl p-5 text-center" style="background:#fdf1dd"><div class="text-4xl mb-2">🏫</div><h4 class="font-black text-lg">المدارس والشركات</h4><p class="text-sm text-slate-400 mt-1">إدارة كاملة للطلاب والباصات والمالية والتقارير والسنوات المؤرشفة.</p></div>
+    </div>
+  </section>
+
+  <section class="card" id="plans">
+    <h3 class="font-black text-2xl text-center">خطط الاشتراك للسنة الدراسية</h3>
+    <p class="text-center font-bold mt-1" style="color:#b45309">${esc(schoolYear().schoolYearStart)} ← ${esc(schoolYear().schoolYearEnd)}</p>
+    <div class="grid md:grid-cols-3 gap-4 mt-6">
+    ${activeOnly(state.plans).map(p=>`<div class="rounded-3xl border p-5 text-center" style="border-color:var(--line);background:#fffdf8">
+      <div class="font-black text-lg">${esc(p.name)}</div>
+      <div class="text-3xl font-black my-2" style="color:var(--teal)">${money(p.price)} <span class="text-sm">ر.س/${esc(p.period)}</span></div>
       <ul class="text-sm text-slate-300 space-y-1">
         <li>${p.maxSchools} مدرسة</li><li>${p.maxBuses} باص</li><li>${p.maxStudents} طالب</li><li>${p.maxDrivers} سائق</li>
       </ul>
-      <button class="btn w-full mt-3" onclick="requestSubscribe('${p.id}')">اطلب الاشتراك</button></div>`).join("")}
+      <button class="btn w-full mt-4" onclick="requestSubscribe('${p.id}')">اطلب الاشتراك</button></div>`).join("")}
     </div>
-    <p class="text-xs text-slate-500 mt-3">التحصيل خارج المنصة بالاتفاق مع مالكها؛ لا بوابة دفع ولا رسوم خفية.</p>
+    <p class="text-xs text-slate-500 mt-3 text-center">التحصيل خارج المنصة بالاتفاق مع مالكها؛ لا بوابة دفع ولا رسوم خفية.</p>
+  </section>
+
+  <section class="ctaFinal text-center">
+    <h3 class="font-black text-2xl md:text-3xl text-white">جاهز تطمئن على جولة طلابك كل يوم؟</h3>
+    <p class="mt-2 opacity-90">اشترك كشركة نقل أو مؤسسة تعليمية أو فرد، وابدأ سنتك الدراسية منظمة وآمنة.</p>
+    <div class="flex flex-wrap justify-center gap-3 mt-5">
+      <a class="btn" style="background:var(--amber);color:#173f35" href="#plans">اختر خطتك واشترك</a>
+      ${demoMode?`<button class="btn2" onclick="switchRole('parent')">شاهد تجربة الأهل</button>`:`<button class="btn2" onclick="showLogin()">دخول المشتركين</button>`}
+    </div>
   </section>`;
 }
 function requestSubscribe(planId){
@@ -956,7 +1044,7 @@ function tenantBanner(t){
     ${a.imageUrl?`<a href="${esc(a.linkUrl||"#")}" target="_blank" rel="noopener" class="w-full h-full block"><img src="${esc(a.imageUrl)}" alt="${esc(a.advertiser)}" class="w-full h-full object-cover"></a>`
     :`<a href="${esc(a.linkUrl||"#")}" target="_blank" rel="noopener" class="p-4"><div class="text-2xl font-black text-white">${esc(a.text)}</div>
       <div class="text-cyan-100 mt-1 font-bold">${esc(a.advertiser)} · ${esc(t.name)}</div></a>`}
-    <span class="absolute top-2 left-2 text-[10px] bg-black/50 text-white rounded px-2 py-0.5">إعلان المشترك</span></section>`;
+    <span class="absolute top-2 left-2 text-[10px] bg-black/50 rounded px-2 py-0.5" style="color:#fff">إعلان المشترك</span></section>`;
 }
 function tenantAdsPanel(t){
   const fee=schoolYear().extraAdFee;
