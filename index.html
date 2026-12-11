@@ -28,6 +28,7 @@
   .tab{padding:.55rem 1rem;border-radius:999px;background:var(--card);border:1.5px solid var(--line);font-weight:800;font-size:.85rem;white-space:nowrap;color:var(--ink)}
   .tab.active{background:var(--teal);color:#fff;border-color:var(--teal)}
   #map{height:340px;border-radius:1.4rem;z-index:0;border:1px solid var(--line)}
+  .addrMap{height:260px;border-radius:1.1rem;z-index:0;border:1px solid var(--line)}
   .adBanner{aspect-ratio:728/160;max-height:180px}
   @media(max-width:640px){.adBanner{aspect-ratio:320/110}}
   /* تباين مقروء: أصناف Tailwind الفاتحة الأصل تُحوَّل لألوان الثيم */
@@ -226,12 +227,60 @@ function seedState(){
     settings:{ schoolYearStart:"2026-08-23", schoolYearEnd:"2027-06-30", extraAdFee:100,
       currentAcademicYearId:"year_2026_2027",
       academicYears:[{id:"year_2026_2027",name:"2026/2027",startsAt:"2026-08-23",endsAt:"2027-06-30",status:"current"}] },
+    parentProfiles:[],
     lastBackupAt:null
   };
 }
 let state;
 try { state = JSON.parse(localStorage.getItem(LS_KEY)) || seedState(); }
 catch(e){ state = seedState(); }
+
+/* ---------- ملف ولي الأمر وعناوينه ---------- */
+// العنوان الوطني المختصر (سبل SPL): 4 حروف لاتينية ثم 4 أرقام، مثال RRRD2929.
+// الربط الفعلي بواجهة سبل يحتاج مفتاح API مدفوعاً، لذا يُدخل ويُحفظ ويُتحقق من صيغته فقط،
+// وتُحدد الإحداثيات من الخريطة أو موقع الجهاز.
+function normalizeSplShortAddress(v){ return String(v||"").trim().toUpperCase().replace(/[\s-]/g,""); }
+function isValidSplShortAddress(v){ return /^[A-Z]{4}\d{4}$/.test(normalizeSplShortAddress(v)); }
+function isValidNationalId(v){ return /^\d{10}$/.test(String(v||"").trim()); }
+function activeAddresses(profile){ return activeOnly(profile?profile.addresses:[]); }
+function defaultAddress(profile){
+  const list=activeAddresses(profile);
+  return list.find(a=>a.isDefault) || list[0] || null;
+}
+function finiteCoord(v){ const n=parseFloat(v); return isFinite(n)?n:null; }
+function hasCoords(x){ return x && finiteCoord(x.lat)!==null && finiteCoord(x.lng)!==null; }
+const SAUDI_CENTER=[23.8859,45.0792]; // مركز عام للسعودية لعرض الخريطة فقط، لا يُحفظ كموقع لأحد
+function buildParentProfilesFromStudents(tenants, existing){
+  const profiles=Array.isArray(existing)?existing:[];
+  (tenants||[]).forEach(t=>{
+    (t.students||[]).forEach(st=>{
+      if(!st.parentPhone && !st.parentEmail) return;
+      let prof=profiles.find(x=>x.tenantId===t.id &&
+        ((st.parentPhone && x.phone===st.parentPhone) || (st.parentEmail && x.email && x.email.toLowerCase()===String(st.parentEmail).toLowerCase())));
+      if(!prof){
+        prof={id:uid("pp"),tenantId:t.id,name:st.parentName||"",phone:st.parentPhone||"",email:st.parentEmail||"",addresses:[]};
+        profiles.push(prof);
+      }
+      prof.addresses=prof.addresses||[];
+      if(!st.parentProfileId) st.parentProfileId=prof.id;
+      const lat=finiteCoord(st.homeLat), lng=finiteCoord(st.homeLng);
+      if(lat!==null && lng!==null && !prof.addresses.some(a=>a.lat===lat&&a.lng===lng)){
+        prof.addresses.push({id:uid("addr"),label:"المنزل",splShortAddress:st.splShortAddress||"",
+          lat,lng,isDefault:!prof.addresses.some(a=>isActive(a)&&a.isDefault)});
+      }
+      if(!st.addressId){
+        const a=prof.addresses.find(x=>x.lat===lat&&x.lng===lng) || defaultAddress(prof);
+        if(a) st.addressId=a.id;
+      }
+    });
+  });
+  profiles.forEach(prof=>{
+    prof.addresses=prof.addresses||[];
+    const act=activeAddresses(prof);
+    if(act.length && !act.some(a=>a.isDefault)) act[0].isDefault=true;
+  });
+  return profiles;
+}
 function normalizeState(){
   state.settings = Object.assign({schoolYearStart:"2026-08-23",schoolYearEnd:"2027-06-30",extraAdFee:100}, state.settings||{});
   state.plans=state.plans||[]; state.tenants=state.tenants||[]; state.ads=state.ads||[]; state.subscriptions=state.subscriptions||[];
@@ -249,9 +298,12 @@ function normalizeState(){
   state.tenants.forEach(t=>{
     t.adsOwn=t.adsOwn||[]; t.yearArchives=t.yearArchives||[]; t.startsAt=t.startsAt||current.startsAt;
     t.currentAcademicYearId=t.currentAcademicYearId||current.id;
-    (t.students||[]).forEach(s=>{ s.status=s.status||"approved"; s.source=s.source||"tenant"; s.grade=s.grade||""; s.photoUrl=s.photoUrl||""; });
+    (t.students||[]).forEach(s=>{ s.status=s.status||"approved"; s.source=s.source||"tenant"; s.grade=s.grade||""; s.photoUrl=s.photoUrl||"";
+      s.nationalId=s.nationalId||""; s.firstName=s.firstName||String(s.name||"").trim().split(/\s+/)[0]||"";
+      s.parentProfileId=s.parentProfileId||""; s.addressId=s.addressId||""; s.splShortAddress=s.splShortAddress||""; });
     (t.drivers||[]).forEach(d=>{ d.photoUrl=d.photoUrl||""; d.status=d.status||"نشط"; });
   });
+  state.parentProfiles=buildParentProfilesFromStudents(state.tenants, state.parentProfiles||[]);
 }
 normalizeState();
 let selectedAcademicYearId = state.settings.currentAcademicYearId;
@@ -1206,15 +1258,19 @@ function orderRoute(start, stops, end){ // أقرب جار لأسرع مسار �
   return {stops:out,total};
 }
 function routeData(t,bus){
-  const school=t.schools.find(s=>s.id===bus.schoolId)||{name:"المدرسة",lat:24.7136,lng:46.6753};
+  // لا افتراض لأي مدينة: النقاط من بيانات المدرسة والطلاب الفعلية فقط، وما لا إحداثيات له يُستبعد من الخريطة والمسار.
+  const school=t.schools.find(s=>s.id===bus.schoolId)||{name:"المدرسة",lat:null,lng:null};
   const stops=approvedStudents(t).filter(s=>s.busId===bus.id)
-    .map(s=>({id:s.id,label:s.name,lat:parseFloat(s.homeLat),lng:parseFloat(s.homeLng)}))
-    .filter(s=>isFinite(s.lat)&&isFinite(s.lng));
-  const depot={label:"نقطة الانطلاق",lat:parseFloat(bus.depotLat),lng:parseFloat(bus.depotLng)};
-  const schoolPt={label:school.name,lat:parseFloat(school.lat),lng:parseFloat(school.lng)};
+    .map(s=>({id:s.id,label:s.name,lat:finiteCoord(s.homeLat),lng:finiteCoord(s.homeLng)}))
+    .filter(s=>s.lat!==null&&s.lng!==null);
+  const depot={label:"نقطة الانطلاق",lat:finiteCoord(bus.depotLat),lng:finiteCoord(bus.depotLng)};
+  const schoolPt={label:school.name,lat:finiteCoord(school.lat),lng:finiteCoord(school.lng)};
+  const start=hasCoords(depot)?depot:(hasCoords(schoolPt)?schoolPt:(stops[0]||null));
+  const end=hasCoords(schoolPt)?schoolPt:start;
+  const empty={stops:[],total:0};
   return {school,depot,schoolPt,
-    go:orderRoute(depot,stops,schoolPt),
-    back:orderRoute(schoolPt,stops,depot)};
+    go:start&&end?orderRoute(start,stops,end):empty,
+    back:start&&end?orderRoute(end,stops,start):empty};
 }
 function routePanel(t){
   if(!activeOnly(t.buses).length) return '<div class="card">أضف باصاً نشطاً أولاً لعرض المسار.</div>';
@@ -1222,7 +1278,7 @@ function routePanel(t){
   const list=(title,route,from,to)=>`<div><h4 class="font-black text-white mb-2">${title} — ${route.total.toFixed(1)} كم</h4>
     <ol class="text-sm space-y-1 text-slate-300">
       <li>🏁 ${esc(from)}</li>
-      ${route.stops.map((s,i)=>`<li>${i+1}. ${esc(s.label)} <span class="text-slate-500">(${haversine(r.schoolPt.lat,r.schoolPt.lng,s.lat,s.lng).toFixed(1)} كم عن المدرسة)</span></li>`).join("")}
+      ${route.stops.map((s,i)=>`<li>${i+1}. ${esc(s.label)}${hasCoords(r.schoolPt)?` <span class="text-slate-500">(${haversine(r.schoolPt.lat,r.schoolPt.lng,s.lat,s.lng).toFixed(1)} كم عن المدرسة)</span>`:""}</li>`).join("")}
       <li>🏫 ${esc(to)}</li></ol></div>`;
   return `<div class="card">
     <h3 class="font-black text-white mb-3">مسار الباص ${esc(bus.plate)} — أسرع ترتيب جمع وتوصيل</h3>
@@ -1243,12 +1299,22 @@ function drawMap(t,busId){
     const r=routeData(t,bus);
     mapInstance=L.map("map");
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap"}).addTo(mapInstance);
-    const pts=[r.depot,...r.go.stops,r.schoolPt];
+    // مركز الخريطة على عناوين الطلاب والمدرسة ونقطة الانطلاق الفعلية فقط
+    const pts=[r.depot,...r.go.stops,r.schoolPt].filter(hasCoords);
+    if(!pts.length && !hasCoords({lat:bus.liveLat,lng:bus.liveLng})){
+      mapInstance.setView(SAUDI_CENTER,5); // خريطة عامة للسعودية دون أي دبوس خاطئ
+      const fb=document.getElementById("mapFallback");
+      if(fb){ fb.textContent="لا إحداثيات مسجلة للمدرسة أو الطلاب بعد؛ تظهر خريطة عامة للسعودية دون دبوس. حدّد العناوين من الخريطة في بيانات ولي الأمر أو المدرسة."; fb.classList.remove("hidden"); }
+      return;
+    }
     pts.forEach((p,i)=>L.marker([p.lat,p.lng]).addTo(mapInstance)
-      .bindPopup(`${i===0?"🏁":i===pts.length-1?"🏫":i}. ${esc(p.label)}`));
-    if(bus.liveLat) L.marker([bus.liveLat,bus.liveLng]).addTo(mapInstance).bindPopup("🚌 موقع الباص الآن");
-    const line=L.polyline(pts.map(p=>[p.lat,p.lng]),{color:"#059669",weight:4}).addTo(mapInstance);
-    mapInstance.fitBounds(line.getBounds(),{padding:[30,30]});
+      .bindPopup(`${p===r.depot?"🏁":p===r.schoolPt?"🏫":i}. ${esc(p.label)}`));
+    if(hasCoords({lat:bus.liveLat,lng:bus.liveLng})) L.marker([bus.liveLat,bus.liveLng]).addTo(mapInstance).bindPopup("🚌 موقع الباص الآن");
+    if(pts.length>1){
+      const line=L.polyline(pts.map(p=>[p.lat,p.lng]),{color:"#059669",weight:4}).addTo(mapInstance);
+      mapInstance.fitBounds(line.getBounds(),{padding:[30,30]});
+    } else if(pts.length===1) mapInstance.setView([pts[0].lat,pts[0].lng],14);
+    else mapInstance.setView([bus.liveLat,bus.liveLng],14);
   }catch(e){ document.getElementById("mapFallback")?.classList.remove("hidden"); }
 }
 
@@ -1277,7 +1343,7 @@ function viewDriver(){
       <span class="flex gap-2">
         <a class="btn2 !py-1 text-xs" href="tel:${esc(s.parentPhone)}">اتصال بولي الأمر</a>
         <a class="btn2 !py-1 text-xs" target="_blank" rel="noopener" href="https://wa.me/${esc(String(s.parentPhone).replace(/\D/g,"").replace(/^0/,"966"))}">واتساب</a>
-        <a class="btn2 !py-1 text-xs" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.homeLat},${s.homeLng}">توجيه</a>
+        ${hasCoords({lat:s.homeLat,lng:s.homeLng})?`<a class="btn2 !py-1 text-xs" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${finiteCoord(s.homeLat)},${finiteCoord(s.homeLng)}">توجيه</a>`:`<span class="text-xs text-amber-300">لا إحداثيات للمنزل بعد</span>`}
         <button class="${att[s.id]?"btn2":"btn"} !py-1 text-xs" onclick="toggleBoarding('${s.id}')">${att[s.id]?"✓ ركب — إلغاء":"تأكيد الركوب"}</button>
       </span></div>`).join("")||'<p class="text-slate-500">لا طلاب على هذا الباص.</p>'}
   </div>
@@ -1310,36 +1376,88 @@ function toggleBoarding(studentId){
 }
 
 /* ---------- بوابة ولي الأمر ---------- */
+function currentParentProfile(t){
+  const profiles=(state.parentProfiles||[]).filter(x=>x.tenantId===t.id && isActive(x));
+  if(currentUser && currentUser.parentProfileId){
+    const byId=profiles.find(x=>x.id===currentUser.parentProfileId);
+    if(byId) return byId;
+  }
+  if(currentUser && currentUser.email){
+    const byEmail=profiles.find(x=>x.email && x.email.toLowerCase()===currentUser.email.toLowerCase());
+    if(byEmail) return byEmail;
+  }
+  const phone=localStorage.getItem("smartBusParentPhone")||"0551112233";
+  return profiles.find(x=>x.phone===phone) || null;
+}
+function parentKids(t,profile){
+  const match=s=>profile && (s.parentProfileId===profile.id ||
+    (profile.phone && s.parentPhone===profile.phone) ||
+    (profile.email && s.parentEmail && s.parentEmail.toLowerCase()===profile.email.toLowerCase()));
+  return {kids:approvedStudents(t).filter(match), pendingKids:pendingStudents(t).filter(match)};
+}
+function addressSummary(a){
+  if(!a) return "لا عنوان بعد";
+  const parts=[a.label||"عنوان"];
+  if(a.splShortAddress) parts.push("العنوان المختصر: "+a.splShortAddress);
+  parts.push(hasCoords(a)?"محدد على الخريطة ✓":"بلا إحداثيات بعد");
+  if(a.isDefault) parts.push("الافتراضي");
+  return parts.join(" · ");
+}
 function viewParent(){
   const t=tenant(); if(!t) return '<div class="card">لا بيانات بعد.</div>';
-  const phone=localStorage.getItem("smartBusParentPhone")||"0551112233";
-  const kids=approvedStudents(t).filter(s=>s.parentPhone===phone);
-  const pendingKids=pendingStudents(t).filter(s=>s.parentPhone===phone);
+  const profile=currentParentProfile(t);
+  const phone=profile?profile.phone:(localStorage.getItem("smartBusParentPhone")||"0551112233");
+  const {kids,pendingKids}=parentKids(t,profile);
   const m=today().slice(0,7), day=today(), att=t.attendance[day]||{};
-  return `<h2 class="text-2xl font-black text-white">بوابة ولي الأمر</h2>
-  ${tenantBanner(t)}
-  <div class="card">
+  const def=profile?defaultAddress(profile):null;
+  const profileCard = profile ? `<div class="card">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h3 class="font-black text-white mb-1">بياناتي المحفوظة</h3>
+        <p class="text-sm text-slate-300">${esc(profile.name||"")} · <span dir="ltr">${esc(profile.phone||"")}</span>${profile.email?` · <span dir="ltr">${esc(profile.email)}</span>`:""}</p>
+        <p class="text-sm text-slate-400 mt-1">عناويني: ${activeAddresses(profile).length} — الافتراضي: ${esc(addressSummary(def))}</p>
+        <p class="text-xs text-slate-500 mt-1">بياناتك وعناوينك محفوظة من إنشاء حسابك وتُستخدم تلقائياً عند تسجيل كل ابن، فلا تدخلها كل مرة.</p>
+      </div>
+      <button class="btn2" onclick="editParentProfile()">✏️ تعديل بياناتي وعناويني</button>
+    </div>
+    ${activeAddresses(profile).length?`<div class="space-y-2 mt-3">${activeAddresses(profile).map(a=>`<div class="flex flex-wrap justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+      <span class="font-bold text-white">🏠 ${esc(a.label||"عنوان")}${a.isDefault?' <span class="text-emerald-300">(الافتراضي)</span>':""}</span>
+      <span class="text-slate-400">${a.splShortAddress?"سبل: "+esc(a.splShortAddress)+" · ":""}${hasCoords(a)?"محدد على الخريطة ✓":"بلا إحداثيات بعد"}</span>
+    </div>`).join("")}</div>`:'<p class="text-sm text-amber-300 mt-2">أضف عنوان بيتك من «تعديل بياناتي وعناويني» ليرتبط به أبناؤك ويصلهم الباص.</p>'}
+  </div>` : `<div class="card">
+    <h3 class="font-black text-white mb-2">إنشاء ملف ولي الأمر (مرة واحدة)</h3>
+    <p class="text-xs text-slate-400 mb-3">أدخل بياناتك وعنوانك مرة واحدة عند إنشاء حسابك، وبعدها تُستخدم تلقائياً عند تسجيل كل ابن دون إعادة إدخال.</p>
+    <button class="btn" onclick="editParentProfile()">إنشاء بياناتي وعنواني</button>
+  </div>`;
+  const switcher = currentUser ? "" : `<div class="card">
     <label class="lbl">رقم جوالك المسجل (تجريبياً: 0551112233)</label>
     <div class="flex gap-2"><input id="parentPhone" class="inp" dir="ltr" value="${esc(phone)}">
     <button class="btn" onclick="localStorage.setItem('smartBusParentPhone',document.getElementById('parentPhone').value.trim());render()">عرض أبنائي</button></div>
-    <p class="text-xs text-slate-500 mt-2">إنتاجياً يدخل ولي الأمر بحساب بريد وكلمة مرور ويرى أبناءه فقط بقواعد Firestore.</p>
-  </div>
-  <div class="card">
+    <p class="text-xs text-slate-500 mt-2">إنتاجياً يدخل ولي الأمر بحساب بريد وكلمة مرور ويرى أبناءه فقط بقواعد Firestore، وتُؤخذ بياناته من حسابه.</p>
+  </div>`;
+  const registerCard = profile ? `<div class="card">
     <h3 class="font-black text-white mb-2">طلب تسجيل ابن جديد</h3>
-    <p class="text-xs text-slate-400 mb-3">يصل طلبك إلى ${esc(t.name)} معلقاً، ولا يظهر ابنك في المسارات والحضور والمالية إلا بعد اعتماد المشترك.</p>
+    <p class="text-xs text-slate-400 mb-3">بياناتك وعنوانك جاهزة من حسابك؛ أدخل فقط رقم هوية الطالب واسمه الأول وصورته. يصل طلبك إلى ${esc(t.name)} معلقاً، ولا يظهر ابنك في المسارات والحضور والمالية إلا بعد اعتماد المشترك.</p>
     <form onsubmit="requestStudentRegistration(event)" class="grid sm:grid-cols-2 gap-3">
-      <div><label class="lbl">اسم الطالب</label><input required class="inp" name="name"></div>
-      <div><label class="lbl">الصف / المرحلة</label><input class="inp" name="grade" placeholder="مثال: الرابع الابتدائي"></div>
+      <div><label class="lbl">رقم هوية الطالب (10 أرقام)</label><input required class="inp" name="nationalId" dir="ltr" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="1xxxxxxxxx"></div>
+      <div><label class="lbl">الاسم الأول للطالب</label><input required class="inp" name="firstName" placeholder="مثال: سارة"></div>
       <div><label class="lbl">المدرسة</label><select required class="inp" name="schoolId">${activeOnly(t.schools).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select></div>
-      <div><label class="lbl">اسم ولي الأمر</label><input required class="inp" name="parentName"></div>
-      <div><label class="lbl">جوال ولي الأمر</label><input required class="inp" name="parentPhone" dir="ltr" value="${esc(phone)}"></div>
-      <div><label class="lbl">بريد ولي الأمر</label><input class="inp" name="parentEmail" type="email"></div>
-      <div><label class="lbl">عرض المنزل</label><input class="inp" name="homeLat" type="number" step="any" value="24.72"></div>
-      <div><label class="lbl">طول المنزل</label><input class="inp" name="homeLng" type="number" step="any" value="46.68"></div>
+      <div><label class="lbl">الصف / المرحلة</label><input class="inp" name="grade" placeholder="مثال: الرابع الابتدائي"></div>
+      <div class="sm:col-span-2"><label class="lbl">عنوان الطفل (يُربط بالافتراضي، ويمكن اختيار بيت آخر)</label>
+        <select class="inp" name="addressId" ${activeAddresses(profile).length?"":"disabled"}>
+          ${activeAddresses(profile).map(a=>`<option value="${esc(a.id)}" ${def&&a.id===def.id?"selected":""}>${esc(addressSummary(a))}</option>`).join("")}
+        </select>
+        ${activeAddresses(profile).length?"":'<p class="text-xs text-amber-300 mt-1">لا عنوان محفوظ بعد؛ أضف عنوانك أولاً من «تعديل بياناتي وعناويني».</p>'}
+      </div>
       <div class="sm:col-span-2">${personPhotoField("")}</div>
-      <button class="btn sm:col-span-2">إرسال طلب التسجيل للمشترك</button>
+      <button class="btn sm:col-span-2" ${activeAddresses(profile).length?"":"disabled"}>إرسال طلب التسجيل للمشترك</button>
     </form>
-  </div>
+  </div>` : "";
+  return `<h2 class="text-2xl font-black text-white">بوابة ولي الأمر</h2>
+  ${tenantBanner(t)}
+  ${switcher}
+  ${profileCard}
+  ${registerCard}
   ${pendingKids.map(s=>`<div class="card border-amber-600/60"><div class="flex items-center gap-3">${personAvatar(s.name,s.photoUrl,"w-12 h-12")}
     <div><b class="text-white">${esc(s.name)}</b><div class="text-sm text-amber-300">طلب التسجيل معلق بانتظار اعتماد ${esc(t.name)}</div>
     <div class="text-xs text-slate-400">${esc(s.grade||"")} · ${esc((t.schools.find(x=>x.id===s.schoolId)||{}).name||"")} · قُدّم ${esc((s.requestedAt||"").slice(0,10))}</div></div></div></div>`).join("")}
@@ -1364,12 +1482,12 @@ function viewParent(){
         <input required class="inp" name="text" placeholder="ملاحظة لإدارة النقل…">
         <button class="btn2">إرسال</button>
       </form>
-    </div>`;}).join("")||(pendingKids.length?'':'<div class="card text-amber-300">لا أبناء معتمدين مرتبطين بهذا الرقم لدى هذا المشترك؛ يمكنك طلب تسجيل ابن جديد أعلاه.</div>')}
+    </div>`;}).join("")||(pendingKids.length?'':'<div class="card text-amber-300">لا أبناء معتمدين مرتبطين بحسابك لدى هذا المشترك؛ يمكنك طلب تسجيل ابن جديد أعلاه.</div>')}
   ${kids.length?routePanel(t):""}`;
 }
 function sendNote(e,studentId){
   e.preventDefault(); const t=tenant(), s=t.students.find(x=>x.id===studentId);
-  t.notes.push({id:uid("n"),studentId,from:s?s.parentName:"ولي أمر",text:new FormData(e.target).get("text"),read:false,at:today()});
+  const prof=currentParentProfile(t); t.notes.push({id:uid("n"),studentId,from:(prof&&prof.name)||(s?s.parentName:"ولي أمر"),text:new FormData(e.target).get("text"),read:false,at:today()});
   save(); render(); alert("أُرسلت ملاحظتك إلى إدارة النقل.");
 }
 
@@ -1377,15 +1495,28 @@ function sendNote(e,studentId){
 /* ---------- طلبات تسجيل الطلاب وبطاقات الطالب والسائق ---------- */
 function requestStudentRegistration(e){
   e.preventDefault(); const t=tenant(), f=new FormData(e.target);
-  const student={id:uid("st"),name:f.get("name"),grade:f.get("grade")||"",schoolId:f.get("schoolId"),busId:"",
-    parentName:f.get("parentName"),parentPhone:f.get("parentPhone"),parentEmail:f.get("parentEmail")||"",
-    homeLat:parseFloat(f.get("homeLat")),homeLng:parseFloat(f.get("homeLng")),photoUrl:f.get("photoUrl")||"",
+  const profile=currentParentProfile(t);
+  if(!profile){ alert("أنشئ بياناتك وعنوانك أولاً من «تعديل بياناتي وعناويني»."); return; }
+  const nationalId=String(f.get("nationalId")||"").trim();
+  const firstName=String(f.get("firstName")||"").trim();
+  if(!isValidNationalId(nationalId)){ alert("رقم هوية الطالب يجب أن يكون 10 أرقام."); return; }
+  if(!firstName){ alert("أدخل الاسم الأول للطالب."); return; }
+  if(activeOnly(t.students).some(x=>x.nationalId===nationalId)){
+    alert("يوجد طالب مسجل أو طلب معلق بنفس رقم الهوية لدى هذا المشترك."); return; }
+  const address=activeAddresses(profile).find(a=>a.id===f.get("addressId")) || defaultAddress(profile);
+  if(!address){ alert("أضف عنوان بيتك أولاً من «تعديل بياناتي وعناويني» ليرتبط به الطفل."); return; }
+  const student={id:uid("st"),name:firstName,firstName,nationalId,grade:f.get("grade")||"",schoolId:f.get("schoolId"),busId:"",
+    parentProfileId:profile.id,parentName:profile.name||"",parentPhone:profile.phone||"",parentEmail:profile.email||"",
+    addressId:address.id,splShortAddress:address.splShortAddress||"",
+    homeLat:hasCoords(address)?finiteCoord(address.lat):null,homeLng:hasCoords(address)?finiteCoord(address.lng):null,
+    photoUrl:f.get("photoUrl")||"",
     status:"pending",source:"parent",requestedAt:new Date().toISOString(),
     earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false};
   t.students.push(student);
-  localStorage.setItem("smartBusParentPhone",student.parentPhone);
+  if(profile.phone) localStorage.setItem("smartBusParentPhone",profile.phone);
   save(); render();
-  alert("أُرسل طلب تسجيل "+student.name+" إلى "+t.name+"، وهو معلق حتى اعتماد المشترك.");
+  alert("أُرسل طلب تسجيل "+student.name+" إلى "+t.name+" ببياناتك وعنوانك المحفوظين، وهو معلق حتى اعتماد المشترك."
+    +(hasCoords(address)?"":" تنبيه: عنوانك بلا إحداثيات بعد؛ حدّده من الخريطة في «تعديل بياناتي وعناويني» ليظهر في المسار."));
 }
 function approveStudent(id){
   const t=tenant(), s=t.students.find(x=>x.id===id);
@@ -1516,7 +1647,8 @@ function showStudentCard(id){
   openPersonCard("بطاقة طالب",s,[
     ["المدرسة",school?school.name:""],["الصف / المرحلة",s.grade||""],
     ["الباص",bus?bus.plate:"لم يُعيَّن بعد"],["السائق",driver?driver.name:""],
-    ["ولي الأمر",s.parentName||""],["رقم التواصل",s.parentPhone||""],
+    ["رقم الهوية",s.nationalId||""],["ولي الأمر",s.parentName||""],["رقم التواصل",s.parentPhone||""],
+    ["العنوان المختصر (سبل)",s.splShortAddress||""],
     ["حالة الاشتراك",s.status==="pending"?"طلب تسجيل معلق":s.archived?"مؤرشف":"معتمد"],
     ["حالة السداد",s.status==="pending"?"تبدأ بعد الاعتماد":due===0?"معفى / لا مستحق":net>=due?"مسدد شهر "+m:"مستحق "+money(due-net)+" ر.س عن "+m],
     ["السنة الدراسية",year?(year.name+" · "+year.startsAt+" ← "+year.endsAt):""],
@@ -1538,13 +1670,231 @@ function showDriverCard(id){
   ]);
 }
 
+
+/* ---------- تعديل بيانات ولي الأمر وعناوينه ---------- */
+function ensureParentProfile(t){
+  let profile=currentParentProfile(t);
+  if(profile) return profile;
+  profile={id:uid("pp"),tenantId:t.id,
+    name:(currentUser&&currentUser.name)||"",phone:localStorage.getItem("smartBusParentPhone")||"",
+    email:(currentUser&&currentUser.email)||"",addresses:[]};
+  state.parentProfiles=state.parentProfiles||[];
+  state.parentProfiles.push(profile);
+  if(currentUser) currentUser.parentProfileId=profile.id;
+  return profile;
+}
+function editParentProfile(){
+  const t=tenant(); if(!t) return;
+  const profile=ensureParentProfile(t);
+  const act=activeAddresses(profile), arch=archivedOnly(profile.addresses);
+  openModal("بياناتي وعناويني",`<div class="space-y-4">
+    <form onsubmit="saveParentProfile(event)" class="space-y-3">
+      ${field("اسم ولي الأمر","name",profile.name,"text","required")}
+      ${field("رقم الجوال","phone",profile.phone,"tel","required dir=ltr")}
+      ${field("البريد الإلكتروني","email",profile.email,"email","dir=ltr")}
+      <p class="text-xs text-slate-500">تُحفظ هذه البيانات في حسابك وتُستخدم تلقائياً عند تسجيل كل ابن، وتتحدث لدى أبنائك المسجلين.</p>
+      <button class="btn w-full">حفظ بياناتي</button>
+    </form>
+    <div class="border-t pt-3" style="border-color:var(--line)">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h4 class="font-black">عناويني (${act.length})</h4>
+        <button class="btn2 !py-1 text-sm" onclick="editParentAddress('')">＋ إضافة بيت / عنوان</button>
+      </div>
+      <p class="text-xs text-slate-500 mb-2">يمكنك حفظ أكثر من بيت؛ الافتراضي يرتبط به الطفل تلقائياً عند التسجيل ويمكن اختيار بيت آخر لكل طفل. لا حذف: العنوان غير المستخدم يُؤرشف ويبقى قابلاً للاستعادة.</p>
+      <div class="space-y-2">
+      ${act.map(a=>`<div class="bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+        <div class="flex flex-wrap justify-between gap-2">
+          <b class="text-white">🏠 ${esc(a.label||"عنوان")}${a.isDefault?' <span class="text-emerald-300">(الافتراضي)</span>':""}</b>
+          <span class="text-slate-400">${a.splShortAddress?"سبل: "+esc(a.splShortAddress)+" · ":""}${hasCoords(a)?"محدد على الخريطة ✓":"بلا إحداثيات بعد"}</span>
+        </div>
+        <div class="flex flex-wrap gap-2 mt-2">
+          <button class="btn2 !py-1 text-xs" onclick="editParentAddress('${esc(a.id)}')">تعديل وتحديد على الخريطة</button>
+          ${a.isDefault?"":`<button class="btn2 !py-1 text-xs" onclick="setDefaultParentAddress('${esc(a.id)}')">جعله الافتراضي</button>`}
+          <button class="btnArchive !py-1 !px-2 text-xs" onclick="archiveParentAddress('${esc(a.id)}')">أرشفة</button>
+        </div></div>`).join("")||'<p class="text-sm text-amber-300">لا عناوين بعد؛ أضف بيتك الأول.</p>'}
+      </div>
+      ${arch.length?`<h4 class="font-black mt-4 mb-2">عناوين مؤرشفة</h4><div class="space-y-2">
+        ${arch.map(a=>`<div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+          <span class="font-bold text-white">🏠 ${esc(a.label||"عنوان")}</span>
+          <span class="text-slate-400">أُرشف ${esc((a.archivedAt||"").slice(0,10)||"—")}</span>
+          <button class="btn !py-1 !px-2 text-xs" onclick="restoreParentAddress('${esc(a.id)}')">استعادة</button>
+        </div>`).join("")}</div>`:""}
+    </div>
+  </div>`);
+}
+function saveParentProfile(e){
+  e.preventDefault(); const t=tenant(), f=new FormData(e.target);
+  const profile=ensureParentProfile(t);
+  profile.name=String(f.get("name")||"").trim();
+  profile.phone=String(f.get("phone")||"").trim();
+  profile.email=String(f.get("email")||"").trim();
+  if(currentUser){ currentUser.parentProfileId=profile.id; if(profile.name) currentUser.name=profile.name; }
+  if(profile.phone) localStorage.setItem("smartBusParentPhone",profile.phone);
+  // تحديث بيانات ولي الأمر لدى أبنائه المسجلين دون إعادة إدخال
+  t.students.forEach(st=>{ if(st.parentProfileId===profile.id){
+    st.parentName=profile.name; st.parentPhone=profile.phone; st.parentEmail=profile.email; }});
+  save(); render(); editParentProfile();
+  alert("حُفظت بياناتك؛ ستُستخدم تلقائياً عند تسجيل أي ابن جديد.");
+}
+function setDefaultParentAddress(id){
+  const profile=ensureParentProfile(tenant());
+  activeAddresses(profile).forEach(a=>a.isDefault=(a.id===id));
+  save(); render(); editParentProfile();
+}
+function archiveParentAddress(id){
+  const profile=ensureParentProfile(tenant());
+  const a=(profile.addresses||[]).find(x=>x.id===id);
+  if(!a||a.archived) return;
+  if(!confirm(`أرشفة عنوان «${a.label||"عنوان"}»؟ سيختفي من اختيارات التسجيل ويبقى محفوظاً قابلاً للاستعادة، ولن تُحذف بياناته ولا تتأثر إحداثيات الأبناء المرتبطين به.`)) return;
+  const wasDefault=a.isDefault;
+  a.archived=true; a.archivedAt=new Date().toISOString(); a.isDefault=false;
+  if(wasDefault){ const next=activeAddresses(profile)[0]; if(next) next.isDefault=true; }
+  save(); render(); editParentProfile();
+}
+function restoreParentAddress(id){
+  const profile=ensureParentProfile(tenant());
+  const a=(profile.addresses||[]).find(x=>x.id===id);
+  if(!a) return;
+  if(!confirm(`استعادة عنوان «${a.label||"عنوان"}» إلى عناوينك النشطة؟`)) return;
+  a.archived=false; a.restoredAt=new Date().toISOString();
+  if(!activeAddresses(profile).some(x=>x.isDefault)) a.isDefault=true;
+  save(); render(); editParentProfile();
+}
+/* منتقي العنوان: بحث بالعنوان المختصر سبل، أو نقر/سحب دبوس على الخريطة، أو موقع الجهاز */
+let addressPicker={map:null,marker:null};
+function editParentAddress(id){
+  const profile=ensureParentProfile(tenant());
+  const a=(profile.addresses||[]).find(x=>x.id===id)
+    || {id:"",label:"المنزل",splShortAddress:"",lat:null,lng:null,isDefault:!activeAddresses(profile).length};
+  openModal(id?"تعديل عنوان":"إضافة بيت / عنوان",`<form onsubmit="saveParentAddress(event,'${esc(id||"")}')" class="space-y-3">
+    ${field("اسم العنوان","label",a.label,"text","required placeholder='مثال: المنزل، بيت الأهل، الشقة'")}
+    <div>
+      <label class="lbl">البحث بالعنوان الوطني المختصر (سبل SPL)</label>
+      <div class="flex gap-2">
+        <input class="inp" name="splShortAddress" dir="ltr" maxlength="8" value="${esc(a.splShortAddress||"")}" placeholder="RRRD2929" autocomplete="off">
+        <button type="button" class="btn2 whitespace-nowrap" onclick="checkSplShortAddress(this)">تحقق وحفظ</button>
+      </div>
+      <p id="splMsg" class="text-xs text-slate-500 mt-1">الصيغة: 4 حروف لاتينية ثم 4 أرقام. الربط الفعلي بواجهة سبل يحتاج مفتاح API مدفوعاً، لذا يُدخل العنوان المختصر ويُحفظ مع التحقق من صيغته، وتُحدد إحداثياته من الخريطة أو موقعك الحالي أدناه حفاظاً على المجانية.</p>
+    </div>
+    <div>
+      <label class="lbl">أو حدّد الموقع من الخريطة مباشرة: انقر مكان البيت أو اسحب الدبوس</label>
+      <div id="addressMap" class="addrMap"></div>
+      <div class="flex flex-wrap items-center gap-2 mt-2">
+        <button type="button" class="btn2 !py-1 text-sm" onclick="useMyLocationForAddress()">📍 موقعي الحالي</button>
+        <span id="addressCoords" class="text-xs text-slate-400">${hasCoords(a)?"الموقع المحدد: "+finiteCoord(a.lat).toFixed(6)+"، "+finiteCoord(a.lng).toFixed(6):"لم يُحدد موقع بعد؛ انقر الخريطة أو استخدم موقعك الحالي."}</span>
+      </div>
+      <p id="addressLocMsg" class="text-xs text-slate-500 mt-1"></p>
+    </div>
+    <input type="hidden" name="lat" value="${hasCoords(a)?finiteCoord(a.lat):""}">
+    <input type="hidden" name="lng" value="${hasCoords(a)?finiteCoord(a.lng):""}">
+    <label class="flex gap-2 items-center text-sm"><input type="checkbox" name="isDefault" ${a.isDefault?"checked":""}> هذا عنواني الافتراضي (يرتبط به الطفل تلقائياً)</label>
+    <div class="flex gap-2">
+      <button type="button" class="btn2 flex-1" onclick="editParentProfile()">رجوع لبياناتي</button>
+      <button class="btn flex-1">حفظ العنوان</button>
+    </div>
+  </form>`);
+  setTimeout(()=>initAddressMap(hasCoords(a)?finiteCoord(a.lat):null, hasCoords(a)?finiteCoord(a.lng):null),60);
+}
+function setAddressPickerPoint(lat,lng,center){
+  const form=document.querySelector("#modalBody form");
+  if(form){ form.elements.lat.value=lat; form.elements.lng.value=lng; }
+  const label=document.getElementById("addressCoords");
+  if(label) label.textContent="الموقع المحدد: "+Number(lat).toFixed(6)+"، "+Number(lng).toFixed(6);
+  if(addressPicker.map && window.L){
+    if(!addressPicker.marker){
+      addressPicker.marker=L.marker([lat,lng],{draggable:true}).addTo(addressPicker.map)
+        .bindPopup("🏠 موقع البيت — اسحبني للضبط");
+      addressPicker.marker.on("dragend",ev=>{
+        const p=ev.target.getLatLng(); setAddressPickerPoint(p.lat,p.lng,false);
+      });
+    } else addressPicker.marker.setLatLng([lat,lng]);
+    if(center) addressPicker.map.setView([lat,lng],Math.max(addressPicker.map.getZoom(),16));
+  }
+}
+function initAddressMap(lat,lng){
+  const el=document.getElementById("addressMap"); if(!el) return;
+  addressPicker={map:null,marker:null};
+  if(!window.L){
+    el.innerHTML='<p class="text-sm text-amber-300 p-3">تعذر تحميل الخريطة؛ احفظ العنوان المختصر الآن وحدّد الإحداثيات لاحقاً من جهاز متصل.</p>';
+    return;
+  }
+  try{
+    addressPicker.map=L.map("addressMap");
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap"}).addTo(addressPicker.map);
+    addressPicker.map.on("click",ev=>setAddressPickerPoint(ev.latlng.lat,ev.latlng.lng,false));
+    if(lat!==null && lng!==null){
+      addressPicker.map.setView([lat,lng],16);
+      setAddressPickerPoint(lat,lng,false);
+    } else {
+      // لا افتراض لأي مدينة: خريطة عامة للسعودية دون دبوس، ثم موقع الجهاز بإذن المتصفح إن وافق
+      addressPicker.map.setView(SAUDI_CENTER,5);
+      useMyLocationForAddress(true);
+    }
+    setTimeout(()=>{ if(addressPicker.map) addressPicker.map.invalidateSize(); },120);
+  }catch(e){
+    el.innerHTML='<p class="text-sm text-amber-300 p-3">تعذر تحميل الخريطة؛ احفظ العنوان المختصر الآن وحدّد الإحداثيات لاحقاً.</p>';
+  }
+}
+function useMyLocationForAddress(silent){
+  const msg=document.getElementById("addressLocMsg");
+  if(!navigator.geolocation){
+    if(msg) msg.textContent="المتصفح لا يدعم تحديد الموقع؛ حدّد بيتك بنقر الخريطة.";
+    return;
+  }
+  if(msg && !silent) msg.textContent="جارٍ تحديد موقع جهازك بإذن المتصفح…";
+  navigator.geolocation.getCurrentPosition(pos=>{
+    setAddressPickerPoint(pos.coords.latitude,pos.coords.longitude,true);
+    if(msg) msg.textContent="حُدد موقع جهازك الحالي؛ اسحب الدبوس إن احتجت ضبطاً أدق ثم احفظ.";
+  },()=>{
+    if(msg) msg.textContent="لم يُسمح بموقع الجهاز؛ تبقى الخريطة عامة للسعودية دون دبوس خاطئ، فانقر مكان بيتك على الخريطة لتحديده.";
+  },{enableHighAccuracy:true,timeout:10000,maximumAge:60000});
+}
+function checkSplShortAddress(btn){
+  const input=btn.closest("form").elements.splShortAddress;
+  const msg=document.getElementById("splMsg");
+  const v=normalizeSplShortAddress(input.value);
+  input.value=v;
+  if(!v){ if(msg) msg.textContent="أدخل العنوان الوطني المختصر (4 حروف ثم 4 أرقام) أو حدّد الموقع من الخريطة."; return; }
+  if(isValidSplShortAddress(v)){
+    if(msg) msg.textContent="✓ صيغة العنوان المختصر صحيحة وسيُحفظ مع العنوان. ملاحظة: جلب إحداثياته تلقائياً من سبل يحتاج مفتاح API مدفوعاً، فحدّد موقعه مرة واحدة بنقر الخريطة أو موقعك الحالي.";
+  } else if(msg) msg.textContent="صيغة غير صحيحة: العنوان المختصر 4 حروف لاتينية ثم 4 أرقام، مثال RRRD2929.";
+}
+function saveParentAddress(e,id){
+  e.preventDefault(); const t=tenant(), f=new FormData(e.target);
+  const profile=ensureParentProfile(t);
+  const spl=normalizeSplShortAddress(f.get("splShortAddress"));
+  if(spl && !isValidSplShortAddress(spl)){
+    alert("العنوان الوطني المختصر يجب أن يكون 4 حروف لاتينية ثم 4 أرقام، مثال RRRD2929."); return; }
+  const lat=finiteCoord(f.get("lat")), lng=finiteCoord(f.get("lng"));
+  const data={label:String(f.get("label")||"المنزل").trim(),splShortAddress:spl,lat,lng,
+    isDefault:!!f.get("isDefault")};
+  let address;
+  if(id){
+    address=(profile.addresses||[]).find(x=>x.id===id);
+    if(!address) return;
+    Object.assign(address,data);
+  } else {
+    address=Object.assign({id:uid("addr")},data);
+    profile.addresses=profile.addresses||[];
+    profile.addresses.push(address);
+  }
+  if(address.isDefault) activeAddresses(profile).forEach(a=>{ if(a.id!==address.id) a.isDefault=false; });
+  if(!activeAddresses(profile).some(a=>a.isDefault)) address.isDefault=true;
+  // تحديث إحداثيات الأبناء المرتبطين بهذا العنوان
+  t.students.forEach(st=>{ if(st.addressId===address.id){
+    st.homeLat=lat; st.homeLng=lng; st.splShortAddress=spl; }});
+  addressPicker={map:null,marker:null};
+  save(); render(); editParentProfile();
+  alert("حُفظ العنوان «"+address.label+"»"+(hasCoords(address)?" محدداً على الخريطة.":" دون إحداثيات بعد؛ حدّده من الخريطة ليظهر أبناؤك في المسار."));
+}
+
 /* ---------- نماذج التحرير ---------- */
 function openModal(title,body){
   document.getElementById("modalTitle").textContent=title;
   document.getElementById("modalBody").innerHTML=body;
   document.getElementById("modal").classList.remove("hidden");
 }
-function closeModal(){ document.getElementById("modal").classList.add("hidden"); }
+function closeModal(){ document.getElementById("modal").classList.add("hidden"); addressPicker={map:null,marker:null}; }
 const field=(label,name,value,type,extra)=>{
   const input=`<input class="inp" name="${name}" type="${type||"text"}" value="${esc(value??"")}" ${extra||""}>`;
   if(type!=="password") return `<div><label class="lbl">${label}</label>${input}</div>`;
@@ -1612,7 +1962,7 @@ function saveAd(e,id){ e.preventDefault(); const f=new FormData(e.target);
   save(); closeModal(); render(); }
 function editSchool(id){
   const t=tenant(); if(!id&&!limitCheck(t,"schools"))return;
-  const s=t.schools.find(x=>x.id===id)||{name:"",lat:24.7136,lng:46.6753,monthlyFee:450};
+  const s=t.schools.find(x=>x.id===id)||{name:"",lat:"",lng:"",monthlyFee:450};
   openModal(id?"تعديل مدرسة":"مدرسة جديدة",`<form onsubmit="saveSchool(event,'${id||""}')" class="space-y-3">
     ${field("اسم المدرسة","name",s.name,"text","required")}
     ${field("الرسوم الشهرية (ر.س)","monthlyFee",s.monthlyFee,"number","min=0")}
@@ -1620,13 +1970,13 @@ function editSchool(id){
     <button class="btn w-full">حفظ</button></form>`);
 }
 function saveSchool(e,id){ e.preventDefault(); const f=new FormData(e.target), t=tenant();
-  const data={name:f.get("name"),monthlyFee:parseFloat(f.get("monthlyFee"))||0,lat:parseFloat(f.get("lat")),lng:parseFloat(f.get("lng"))};
+  const data={name:f.get("name"),monthlyFee:parseFloat(f.get("monthlyFee"))||0,lat:finiteCoord(f.get("lat")),lng:finiteCoord(f.get("lng"))};
   if(id) Object.assign(t.schools.find(s=>s.id===id),data);
   else t.schools.push(Object.assign({id:uid("s")},data));
   save(); closeModal(); render(); }
 function editBus(id){
   const t=tenant(); if(!id&&!limitCheck(t,"buses"))return;
-  const b=t.buses.find(x=>x.id===id)||{plate:"",capacity:30,depotLat:24.70,depotLng:46.66,schoolId:activeOnly(t.schools)[0]?.id||"",driverId:""};
+  const b=t.buses.find(x=>x.id===id)||{plate:"",capacity:30,depotLat:"",depotLng:"",schoolId:activeOnly(t.schools)[0]?.id||"",driverId:""};
   openModal(id?"تعديل باص":"باص جديد",`<form onsubmit="saveBus(event,'${id||""}')" class="space-y-3">
     ${field("رقم اللوحة","plate",b.plate,"text","required")}${field("السعة","capacity",b.capacity,"number","min=1")}
     <div><label class="lbl">المدرسة</label><select class="inp" name="schoolId">${activeOnly(t.schools).map(s=>`<option value="${s.id}" ${s.id===b.schoolId?"selected":""}>${esc(s.name)}</option>`).join("")}</select></div>
@@ -1636,7 +1986,7 @@ function editBus(id){
 }
 function saveBus(e,id){ e.preventDefault(); const f=new FormData(e.target), t=tenant();
   const data={plate:f.get("plate"),capacity:+f.get("capacity")||0,schoolId:f.get("schoolId"),driverId:f.get("driverId"),
-    depotLat:parseFloat(f.get("depotLat")),depotLng:parseFloat(f.get("depotLng"))};
+    depotLat:finiteCoord(f.get("depotLat")),depotLng:finiteCoord(f.get("depotLng"))};
   if(id) Object.assign(t.buses.find(b=>b.id===id),data);
   else t.buses.push(Object.assign({id:uid("b"),liveLat:null,liveLng:null,liveAt:null},data));
   save(); closeModal(); render(); }
@@ -1658,19 +2008,23 @@ function saveDriver(e,id){ e.preventDefault(); const f=new FormData(e.target), t
   save(); closeModal(); render(); }
 function editStudent(id){
   const t=tenant(); if(!id&&!limitCheck(t,"students"))return;
-  const s=t.students.find(x=>x.id===id)||{name:"",grade:"",photoUrl:"",schoolId:activeOnly(t.schools)[0]?.id||"",busId:activeOnly(t.buses)[0]?.id||"",
-    parentName:"",parentPhone:"",parentEmail:"",homeLat:24.72,homeLng:46.68,
+  const s=t.students.find(x=>x.id===id)||{name:"",firstName:"",nationalId:"",grade:"",photoUrl:"",schoolId:activeOnly(t.schools)[0]?.id||"",busId:activeOnly(t.buses)[0]?.id||"",
+    parentName:"",parentPhone:"",parentEmail:"",homeLat:"",homeLng:"",splShortAddress:"",
     earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false};
   openModal(id?"تعديل طالب":"طالب جديد",`<form onsubmit="saveStudent(event,'${id||""}')" class="space-y-3">
     ${s.status==="pending"?'<p class="text-sm text-amber-300">طلب تسجيل من ولي الأمر معلق؛ راجع البيانات ثم اعتمده من قائمة الطلاب ليظهر في المسارات والحضور.</p>':""}
     ${field("اسم الطالب","name",s.name,"text","required")}
+    <div class="grid grid-cols-2 gap-3">${field("الاسم الأول","firstName",s.firstName||"")}
+    ${field("رقم هوية الطالب","nationalId",s.nationalId||"","text","dir=ltr inputmode=numeric pattern=[0-9]{10} maxlength=10")}</div>
     ${field("الصف / المرحلة","grade",s.grade||"")}
     <div><label class="lbl">المدرسة</label><select class="inp" name="schoolId">${activeOnly(t.schools).map(x=>`<option value="${x.id}" ${x.id===s.schoolId?"selected":""}>${esc(x.name)}</option>`).join("")}</select></div>
     <div><label class="lbl">الباص</label><select class="inp" name="busId">${activeOnly(t.buses).map(x=>`<option value="${x.id}" ${x.id===s.busId?"selected":""}>${esc(x.plate)}</option>`).join("")}</select></div>
     ${field("اسم ولي الأمر","parentName",s.parentName)}
     ${field("جوال ولي الأمر","parentPhone",s.parentPhone)}
     ${field("بريد ولي الأمر (لحساب الدخول)","parentEmail",s.parentEmail,"email")}
-    <div class="grid grid-cols-2 gap-3">${field("عرض المنزل","homeLat",s.homeLat,"number","step=any")}${field("طول المنزل","homeLng",s.homeLng,"number","step=any")}</div>
+    ${field("العنوان الوطني المختصر لسبل (إن وجد)","splShortAddress",s.splShortAddress||"","text","dir=ltr maxlength=8 placeholder=RRRD2929")}
+    <div class="grid grid-cols-2 gap-3">${field("عرض المنزل (من عنوان ولي الأمر)","homeLat",s.homeLat??"","number","step=any")}${field("طول المنزل (من عنوان ولي الأمر)","homeLng",s.homeLng??"","number","step=any")}</div>
+    <p class="text-xs text-slate-500">اترك الإحداثيات فارغة إن لم تُحدد بعد؛ لا يُفترض أي موقع افتراضي، ويحددها ولي الأمر من الخريطة في بياناته.</p>
     ${field("خصم دائم للطالب ٪","permanentDiscountPct",s.permanentDiscountPct,"number","min=0 max=100")}
     <label class="flex gap-2 items-center text-sm"><input type="checkbox" name="earlyBird" ${s.earlyBird?"checked":""}> تسجيل مبكر</label>
     <label class="flex gap-2 items-center text-sm"><input type="checkbox" name="fullTermPaid" ${s.fullTermPaid?"checked":""}> سداد كامل للفصل</label>
@@ -1683,9 +2037,14 @@ function saveStudent(e,id){ e.preventDefault(); const f=new FormData(e.target), 
   const netPaid=id ? activePayments(t).filter(p=>p.studentId===id&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
                    - activePayments(t).filter(p=>p.studentId===id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0) : 0;
   if(f.get("exempt") && netPaid>0){ alert("منع: لا يمكن إعفاء شهر مدفوع قبل استرداد قيمته من المالية."); return; }
-  const data={name:f.get("name"),grade:f.get("grade")||"",photoUrl:f.get("photoUrl")||"",schoolId:f.get("schoolId"),busId:f.get("busId"),
+  const nationalId=String(f.get("nationalId")||"").trim();
+  if(nationalId && !isValidNationalId(nationalId)){ alert("رقم هوية الطالب يجب أن يكون 10 أرقام."); return; }
+  const spl=normalizeSplShortAddress(f.get("splShortAddress"));
+  if(spl && !isValidSplShortAddress(spl)){ alert("العنوان الوطني المختصر يجب أن يكون 4 حروف لاتينية ثم 4 أرقام."); return; }
+  const data={name:f.get("name"),firstName:String(f.get("firstName")||"").trim()||String(f.get("name")||"").trim().split(/\s+/)[0]||"",
+    nationalId,splShortAddress:spl,grade:f.get("grade")||"",photoUrl:f.get("photoUrl")||"",schoolId:f.get("schoolId"),busId:f.get("busId"),
     parentName:f.get("parentName"),parentPhone:f.get("parentPhone"),parentEmail:f.get("parentEmail"),
-    homeLat:parseFloat(f.get("homeLat")),homeLng:parseFloat(f.get("homeLng")),
+    homeLat:finiteCoord(f.get("homeLat")),homeLng:finiteCoord(f.get("homeLng")),
     permanentDiscountPct:parseFloat(f.get("permanentDiscountPct"))||0,
     earlyBird:!!f.get("earlyBird"),fullTermPaid:!!f.get("fullTermPaid"),exempt:!!f.get("exempt")};
   if(id) Object.assign(t.students.find(s=>s.id===id),data);
@@ -1737,6 +2096,12 @@ function demoLogin(kind){
   normalizeState();
   demoSession=true;
   currentUser={name:u.name,email:u.email,role:u.role,tenantId:u.tenantId,demo:true};
+  if(u.role==="parent"){
+    const prof=(state.parentProfiles||[]).find(x=>x.tenantId===u.tenantId && x.email && x.email.toLowerCase()===u.email.toLowerCase())
+      || (state.parentProfiles||[]).find(x=>x.tenantId===u.tenantId);
+    if(prof){ currentUser.parentProfileId=prof.id; currentUser.name=prof.name||u.name;
+      if(prof.phone) localStorage.setItem("smartBusParentPhone",prof.phone); }
+  }
   role=u.role;
   currentTenantId=u.tenantId || (activeOnly(state.tenants)[0]||{}).id || null;
   selectedAcademicYearId=state.settings.currentAcademicYearId;
@@ -1772,7 +2137,9 @@ async function applyUser(user){
   } else if(profile && ["tenantAdmin","driver","parent"].includes(profile.role)){
     role={tenantAdmin:"tenant",driver:"driver",parent:"parent"}[profile.role];
     if(profile.tenantId && state.tenants.some(t=>t.id===profile.tenantId)) currentTenantId=profile.tenantId;
-    currentUser={name:profile.name||user.displayName||email,email,role,tenantId:profile.tenantId||""};
+    currentUser={name:profile.name||user.displayName||email,email,role,tenantId:profile.tenantId||"",
+      parentProfileId:profile.parentProfileId||""};
+    if(role==="parent" && profile.phone) localStorage.setItem("smartBusParentPhone",profile.phone);
   } else {
     const tAdmin=activeOnly(state.tenants).find(t=>(t.contactEmail||"").toLowerCase()===email);
     const tDriver=activeOnly(state.tenants).find(t=>activeOnly(t.drivers).some(d=>(d.email||"").toLowerCase()===email));
@@ -1781,7 +2148,11 @@ async function applyUser(user){
     else if(tDriver){ currentTenantId=tDriver.id; role="driver";
       currentUser={name:tDriver.drivers.find(d=>(d.email||"").toLowerCase()===email).name,email,role,tenantId:tDriver.id}; }
     else if(tParent){ currentTenantId=tParent.id; role="parent";
-      currentUser={name:tParent.students.find(s=>(s.parentEmail||"").toLowerCase()===email).parentName,email,role,tenantId:tParent.id}; }
+      const st=tParent.students.find(s=>(s.parentEmail||"").toLowerCase()===email);
+      const prof=(state.parentProfiles||[]).find(x=>x.id===st.parentProfileId)
+        || (state.parentProfiles||[]).find(x=>x.tenantId===tParent.id && x.email && x.email.toLowerCase()===email);
+      currentUser={name:(prof&&prof.name)||st.parentName,email,role,tenantId:tParent.id,parentProfileId:prof?prof.id:""};
+      if(prof&&prof.phone) localStorage.setItem("smartBusParentPhone",prof.phone); }
     else { currentUser={name:user.displayName||email,email,role:"visitor",tenantId:""}; role="visitor";
       alert("حسابك غير مرتبط باشتراك أو دور بعد؛ تواصل مع مالك المنصة لتفعيل صفتك."); }
   }
