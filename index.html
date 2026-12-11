@@ -647,10 +647,14 @@ function startTracking(busId){
   const status=document.getElementById("trackStatus");
   if(!navigator.geolocation){ status.textContent="المتصفح لا يدعم تحديد الموقع."; return; }
   stopTracking();
+  let lastSent=0, lastLat=null, lastLng=null;
   watchId=navigator.geolocation.watchPosition(pos=>{
     const t=tenant(), bus=t.buses.find(b=>b.id===busId);
-    if(bus){ bus.liveLat=pos.coords.latitude; bus.liveLng=pos.coords.longitude; bus.liveAt=new Date().toLocaleTimeString("ar-SA"); save(); }
-    status.textContent="يُبث موقع الباص الآن… أبقِ الصفحة مفتوحة أثناء الرحلة.";
+    const now=Date.now();
+    const moved=lastLat===null||Math.abs(pos.coords.latitude-lastLat)>0.0002||Math.abs(pos.coords.longitude-lastLng)>0.0002;
+    if(bus && moved && now-lastSent>=30000){ lastSent=now; lastLat=pos.coords.latitude; lastLng=pos.coords.longitude;
+      bus.liveLat=pos.coords.latitude; bus.liveLng=pos.coords.longitude; bus.liveAt=new Date().toLocaleTimeString("ar-SA"); save(); }
+    status.textContent="يُبث موقع الباص كل 30 ثانية أثناء التحرك حفاظاً على الحصة المجانية… أبقِ الصفحة مفتوحة أثناء الرحلة.";
     drawMap(t,busId);
   },()=>{ status.textContent="تعذر الحصول على الموقع؛ اسمح للمتصفح بالوصول إليه."; },
   {enableHighAccuracy:true,maximumAge:10000});
