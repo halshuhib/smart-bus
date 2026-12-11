@@ -539,6 +539,89 @@ function viewTenant(){
 }
 function markNoteRead(id){ const n=tenant().notes.find(x=>x.id===id); if(n)n.read=true; save(); render(); }
 
+
+/* ---------- صورة الإعلان: رفع من الجهاز أو رابط ---------- */
+const AD_IMG_MAX_BYTES=150*1024, AD_IMG_MAX_WIDTH=1200;
+function adImageField(v){
+  const isData=typeof v==="string" && v.startsWith("data:image/");
+  return `<div class="space-y-2">
+    <label class="lbl">صورة البنر (اختياري)</label>
+    <p class="text-xs text-slate-400">الأبعاد الموصى بها: بنر مستطيل <b class="text-slate-200">1200×300 بكسل</b> (نسبة 4:1). تُضغط الصورة المرفوعة تلقائياً إلى عرض أقصى 1200 بكسل وحد حجم <b class="text-slate-200">150KB</b> حفاظاً على الحصة المجانية.</p>
+    <input type="file" accept="image/*" class="inp" onchange="handleAdImage(this)" aria-label="رفع صورة الإعلان من الجهاز">
+    <div class="adImgPreview">${v?`<img src="${esc(v)}" alt="معاينة صورة الإعلان" class="w-full rounded-xl border border-slate-700 object-cover" style="aspect-ratio:4/1" onload="this.parentElement.nextElementSibling.textContent='الصورة الحالية: '+this.naturalWidth+'×'+this.naturalHeight+' بكسل${isData?" (مرفوعة من الجهاز)":" (من رابط)"}';">`:""}</div>
+    <p class="adImgInfo text-xs text-slate-400"></p>
+    <label class="lbl">أو رابط صورة البنر</label>
+    <input class="inp" name="imageUrl" type="text" inputmode="url" value="${esc(v??"")}" placeholder="https://…">
+  </div>`;
+}
+function handleAdImage(input){
+  const file=input.files && input.files[0];
+  const box=input.parentElement;
+  const info=box.querySelector(".adImgInfo");
+  const preview=box.querySelector(".adImgPreview");
+  const urlInput=box.querySelector('[name="imageUrl"]');
+  if(!file) return;
+  if(!file.type || !file.type.startsWith("image/")){
+    alert("الملف المختار ليس صورة. اختر ملف صورة مثل JPG أو PNG أو WebP.");
+    input.value=""; return;
+  }
+  const objectUrl=URL.createObjectURL(file);
+  const img=new Image();
+  img.onload=()=>{
+    try{
+      const origW=img.naturalWidth, origH=img.naturalHeight;
+      let width=Math.min(origW,AD_IMG_MAX_WIDTH);
+      let dataUrl="", outW=width, outH=Math.round(origH*width/origW);
+      for(let attempt=0; attempt<12; attempt++){
+        outW=Math.max(1,Math.round(width));
+        outH=Math.max(1,Math.round(origH*outW/origW));
+        const canvas=document.createElement("canvas");
+        canvas.width=outW; canvas.height=outH;
+        const ctx=canvas.getContext("2d");
+        ctx.fillStyle="#ffffff"; ctx.fillRect(0,0,outW,outH);
+        ctx.drawImage(img,0,0,outW,outH);
+        let quality=0.85;
+        dataUrl=canvas.toDataURL("image/jpeg",quality);
+        while(dataUrlBytes(dataUrl)>AD_IMG_MAX_BYTES && quality>0.3){
+          quality=Math.max(0.3,quality-0.1);
+          dataUrl=canvas.toDataURL("image/jpeg",quality);
+        }
+        if(dataUrlBytes(dataUrl)<=AD_IMG_MAX_BYTES) break;
+        width*=0.85;
+      }
+      const bytes=dataUrlBytes(dataUrl);
+      if(bytes>AD_IMG_MAX_BYTES){
+        alert("تعذر ضغط الصورة إلى 150KB. اختر صورة أصغر أو بأبعاد أقرب إلى 1200×300 بكسل.");
+        input.value=""; return;
+      }
+      urlInput.value=dataUrl;
+      preview.innerHTML="";
+      const pv=document.createElement("img");
+      pv.src=dataUrl; pv.alt="معاينة صورة الإعلان";
+      pv.className="w-full rounded-xl border border-slate-700 object-cover";
+      pv.style.aspectRatio="4/1";
+      preview.appendChild(pv);
+      info.textContent=`${file.name}: الأصلية ${origW}×${origH} بكسل (${formatKB(file.size)}) ← بعد الضغط ${outW}×${outH} بكسل (${formatKB(bytes)}). ستُحفظ مع الإعلان عند الضغط على حفظ.`;
+    }catch(e){
+      alert("تعذرت قراءة الصورة أو ضغطها. جرّب صورة أخرى بصيغة JPG أو PNG.");
+      input.value="";
+    }finally{ URL.revokeObjectURL(objectUrl); }
+  };
+  img.onerror=()=>{
+    URL.revokeObjectURL(objectUrl);
+    alert("تعذرت قراءة الصورة. اختر ملف صورة صالحاً مثل JPG أو PNG أو WebP.");
+    input.value="";
+  };
+  img.src=objectUrl;
+}
+function dataUrlBytes(dataUrl){
+  const base64=dataUrl.split(",")[1]||"";
+  return Math.floor(base64.length*3/4);
+}
+function formatKB(bytes){
+  return bytes>=1024 ? (bytes/1024).toFixed(1)+"KB" : bytes+" بايت";
+}
+
 /* ---------- إعلانات المشترك الخاصة ---------- */
 function tenantActiveAd(t){
   const d=today();
@@ -575,7 +658,7 @@ function editTenantAd(id){
     <p class="text-sm ${isFree?"text-emerald-300":"text-amber-300"}">${isFree?"هذا إعلانك المجاني.":`إعلان إضافي برسوم ${money(schoolYear().extraAdFee)} ر.س، يُفعَّل بعد تسجيل سداده لدى مالك المنصة.`}</p>
     ${field("المعلن","advertiser",v.advertiser,"text","required")}
     ${field("نص الإعلان","text",v.text)}
-    ${field("رابط صورة البنر (اختياري)","imageUrl",v.imageUrl,"url")}
+    ${adImageField(v.imageUrl)}
     ${field("رابط الوجهة","linkUrl",v.linkUrl,"url")}
     <div class="grid grid-cols-2 gap-3">${field("يبدأ","startsAt",v.startsAt,"date")}${field("ينتهي","endsAt",v.endsAt,"date")}</div>
     <label class="flex gap-2 items-center text-sm"><input type="checkbox" name="active" ${v.active?"checked":""}> مفعّل في بنري</label>
@@ -878,7 +961,7 @@ function editAd(id){
   openModal(id?"تعديل إعلان":"إعلان مدفوع جديد",`<form onsubmit="saveAd(event,'${id||""}')" class="space-y-3">
     ${field("المعلن","advertiser",a.advertiser,"text","required")}
     ${field("نص الإعلان","text",a.text)}
-    ${field("رابط صورة البنر (اختياري)","imageUrl",a.imageUrl,"url")}
+    ${adImageField(a.imageUrl)}
     ${field("رابط الوجهة","linkUrl",a.linkUrl,"url")}
     <div class="grid grid-cols-2 gap-3">${field("يبدأ","startsAt",a.startsAt,"date")}${field("ينتهي","endsAt",a.endsAt,"date")}</div>
     ${field("سعر الحملة (ر.س)","price",a.price,"number","min=0")}
