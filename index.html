@@ -12,7 +12,7 @@
   .card{background:#1e293b;border:1px solid #334155;border-radius:1rem;padding:1rem}
   .btn{background:#059669;color:#fff;font-weight:700;padding:.55rem 1rem;border-radius:.75rem}
   .btn:hover{background:#047857}.btn2{background:#334155;color:#e2e8f0;font-weight:700;padding:.55rem 1rem;border-radius:.75rem}
-  .btnDanger{background:#be123c;color:#fff;font-weight:700;padding:.45rem .8rem;border-radius:.65rem}
+  .btnArchive{background:#b45309;color:#fff;font-weight:700;padding:.45rem .8rem;border-radius:.65rem}.btnArchive:hover{background:#92400e}
   .inp{width:100%;background:#0f172a;border:1px solid #475569;border-radius:.65rem;padding:.5rem .7rem;color:#fff}
   .lbl{font-size:.75rem;color:#94a3b8;display:block;margin-bottom:.25rem}
   .tab{padding:.5rem .9rem;border-radius:.75rem;background:#1e293b;border:1px solid #334155;font-weight:700;font-size:.85rem;white-space:nowrap}
@@ -101,6 +101,10 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const money = n => (parseFloat(n)||0).toLocaleString("ar-SA",{minimumFractionDigits:0,maximumFractionDigits:2});
 const uid = p => p + "_" + Math.random().toString(36).slice(2,9);
 const today = () => new Date().toISOString().slice(0,10);
+const isActive = x => x && !x.archived;
+const activeOnly = list => (list||[]).filter(isActive);
+const archivedOnly = list => (list||[]).filter(x=>x && x.archived);
+const activePayments = t => activeOnly(t.payments);
 
 /* ---------- قواعد المجال ---------- */
 function isWeekend(dateStr){ const d=new Date(dateStr+"T00:00:00").getDay(); return d===5||d===6; } // جمعة وسبت
@@ -112,7 +116,7 @@ function extendHoliday(dateStr){ // إجازة رسمية: الاثنين يمد
   return out.sort();
 }
 function isHoliday(dateStr, holidays){
-  return (holidays||[]).some(h=>extendHoliday(h.date).includes(dateStr)) || isWeekend(dateStr);
+  return activeOnly(holidays).some(h=>extendHoliday(h.date).includes(dateStr)) || isWeekend(dateStr);
 }
 function studentMonthDue(tenant, student, monthKey){
   const school = tenant.schools.find(s=>s.id===student.schoolId);
@@ -131,7 +135,7 @@ function studentMonthDue(tenant, student, monthKey){
 const LS_KEY = "smartBusStateV1";
 function demoTenant(id, name, type, planId, status, endsAt){
   return { id, name, type, planId, status, endsAt, startsAt:"", contactEmail:"", contactPhone:"",
-    schools:[], buses:[], drivers:[], students:[], holidays:[], payments:[], notes:[], attendance:{}, adsOwn:[],
+    schools:[], buses:[], drivers:[], students:[], holidays:[], payments:[], notes:[], attendance:{}, adsOwn:[], yearArchives:[],
     discounts:{ general:{month:"",pct:0}, earlyBirdPct:10, fullTermPct:15 } };
 }
 function seedState(){
@@ -173,7 +177,7 @@ try { state = JSON.parse(localStorage.getItem(LS_KEY)) || seedState(); }
 catch(e){ state = seedState(); }
 state.settings = Object.assign({schoolYearStart:"2026-08-23",schoolYearEnd:"2027-06-30",extraAdFee:100}, state.settings||{});
 state.plans.forEach(pl=>pl.period="سنة دراسية");
-state.tenants.forEach(t=>{ t.adsOwn=t.adsOwn||[]; t.startsAt=t.startsAt||state.settings.schoolYearStart; });
+state.tenants.forEach(t=>{ t.adsOwn=t.adsOwn||[]; t.yearArchives=t.yearArchives||[]; t.startsAt=t.startsAt||state.settings.schoolYearStart; });
 let role = "visitor";
 let currentUser = null; // {name,email,role,tenantId} — الصفة من الحساب والاشتراك لا من اختيار الداخل
 const demoMode = !firebaseReady;
@@ -185,16 +189,16 @@ function expiryAlert(t){
   if(d<=30) return `<div class="card text-amber-300">⚠ اشتراكك للسنة الدراسية ينتهي في ${esc(t.endsAt)} (بعد ${d} يوم)؛ جدّد مبكراً.</div>`;
   return "";
 }
-let currentTenantId = state.tenants[0] ? state.tenants[0].id : null;
+let currentTenantId = (activeOnly(state.tenants)[0]||{}).id || null;
 let tenantTab = "dashboard";
 function save(){ localStorage.setItem(LS_KEY, JSON.stringify(state)); }
-function tenant(){ return state.tenants.find(t=>t.id===currentTenantId) || state.tenants[0]; }
+function tenant(){ return state.tenants.find(t=>t.id===currentTenantId && isActive(t)) || activeOnly(state.tenants)[0]; }
 function planOf(t){ return state.plans.find(p=>p.id===t.planId) || {}; }
 
 /* ---------- البنر الإعلاني ---------- */
 function activeAd(){
   const t = today();
-  return state.ads.find(a=>a.active && a.startsAt<=t && a.endsAt>=t);
+  return state.ads.find(a=>isActive(a) && a.active && a.startsAt<=t && a.endsAt>=t);
 }
 function renderAd(){
   const ad = activeAd(), box = document.getElementById("adBanner");
@@ -284,35 +288,177 @@ async function restoreBackup(event){
       const i=state.tenants.findIndex(t=>t.id===data.tenant.id);
       if(i>=0) state.tenants[i]=data.tenant; else state.tenants.push(data.tenant);
     }
-    currentTenantId=state.tenants[0].id; save(); render();
+    currentTenantId=(activeOnly(state.tenants)[0]||{}).id||null; save(); render();
     alert("تمت الاستعادة بنجاح.");
   }catch(e){ if(e.message!=="cancelled") alert("تعذرت الاستعادة: تحقق من الملف وكلمة المرور."); }
 }
-function resetTenant(id){
-  const t=state.tenants.find(x=>x.id===id); if(!t) return;
-  if(!confirm(`تصفير بيانات «${t.name}»؟ ستؤخذ نسخة إجبارية أولاً.`)) return;
-  backupTenant(id);
-  Object.assign(t,{schools:[],buses:[],drivers:[],students:[],holidays:[],payments:[],notes:[],attendance:{}});
+function archiveLabel(x){
+  return x.name||x.advertiser||x.plate||x.text||x.id||"عنصر";
+}
+function findEntity(kind,id,tenantId){
+  const t=tenantId?state.tenants.find(x=>x.id===tenantId):tenant();
+  const maps={
+    tenant:()=>state.tenants, plan:()=>state.plans, ad:()=>state.ads,
+    subscription:()=>state.subscriptions,
+    tenantAd:()=>t?t.adsOwn:[], school:()=>t?t.schools:[], bus:()=>t?t.buses:[],
+    driver:()=>t?t.drivers:[], student:()=>t?t.students:[], holiday:()=>t?t.holidays:[],
+    note:()=>t?t.notes:[], payment:()=>t?t.payments:[]
+  };
+  const list=(maps[kind]||(()=>[]))()||[];
+  return {tenant:t,list,item:list.find(x=>x.id===id)};
+}
+function archiveEntity(kind,id,tenantId){
+  const {item}=findEntity(kind,id,tenantId);
+  if(!item||item.archived) return;
+  if(!confirm(`أرشفة «${archiveLabel(item)}»؟ سيختفي من القوائم النشطة ويبقى محفوظاً في قسم المؤرشفة وقابلاً للاستعادة، ولن تُحذف بياناته.`)) return;
+  item.archived=true; item.archivedAt=new Date().toISOString();
+  if(kind==="ad"||kind==="tenantAd") item.active=false;
+  if(kind==="tenant" && currentTenantId===id) currentTenantId=(activeOnly(state.tenants)[0]||{}).id||null;
   save(); render();
 }
-function deleteWithBackup(kind, id){
-  if(!confirm("حذف نهائي؟ ستؤخذ نسخة إجبارية أولاً.")) return;
-  backupAll();
-  if(kind==="tenant") state.tenants=state.tenants.filter(t=>t.id!==id);
-  if(kind==="ad") state.ads=state.ads.filter(a=>a.id!==id);
-  if(kind==="plan") state.plans=state.plans.filter(p=>p.id!==id);
-  if(!state.tenants.find(t=>t.id===currentTenantId) && state.tenants[0]) currentTenantId=state.tenants[0].id;
+function restoreEntity(kind,id,tenantId){
+  const {item}=findEntity(kind,id,tenantId);
+  if(!item) return;
+  if(!confirm(`استعادة «${archiveLabel(item)}» إلى القوائم النشطة؟`)) return;
+  item.archived=false; item.restoredAt=new Date().toISOString();
   save(); render();
+}
+function archiveBtn(kind,id,tenantId){
+  return `<button class="btnArchive !py-1 !px-2 text-xs" onclick="archiveEntity('${kind}','${id}'${tenantId?`,'${tenantId}'`:""})">أرشفة</button>`;
+}
+function restoreBtn(kind,id,tenantId){
+  return `<button class="btn !py-1 !px-2 text-xs" onclick="restoreEntity('${kind}','${id}'${tenantId?`,'${tenantId}'`:""})">استعادة</button>`;
+}
+function archivedRows(kind,list,tenantId,labelFn){
+  return archivedOnly(list).map(x=>`<div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+    <span class="font-bold text-white">${esc(labelFn?labelFn(x):archiveLabel(x))}</span>
+    <span class="text-slate-400">أُرشف ${esc((x.archivedAt||"").slice(0,10)||"—")}</span>
+    ${restoreBtn(kind,x.id,tenantId)}</div>`).join("");
+}
+function addYear(dateStr){
+  const d=new Date((dateStr||today())+"T00:00:00");
+  d.setFullYear(d.getFullYear()+1);
+  return d.toISOString().slice(0,10);
+}
+function migrateOneTenant(t,newStart,newEnd){
+  t.yearArchives=t.yearArchives||[];
+  const snapshot={
+    id:uid("year"), archivedAt:new Date().toISOString(),
+    schoolYearStart:t.startsAt||schoolYear().schoolYearStart,
+    schoolYearEnd:t.endsAt||schoolYear().schoolYearEnd,
+    attendance:JSON.parse(JSON.stringify(t.attendance||{})),
+    payments:JSON.parse(JSON.stringify(t.payments||[])),
+    holidays:JSON.parse(JSON.stringify(t.holidays||[])),
+    notes:JSON.parse(JSON.stringify(t.notes||[])),
+    discounts:JSON.parse(JSON.stringify(t.discounts||{})),
+    carried:{
+      schools:activeOnly(t.schools).map(x=>x.id), students:activeOnly(t.students).map(x=>x.id),
+      drivers:activeOnly(t.drivers).map(x=>x.id), buses:activeOnly(t.buses).map(x=>x.id)
+    }
+  };
+  t.yearArchives.push(snapshot);
+  // تُرحَّل المدارس والطلاب والسائقون والباصات النشطة كما هي للسنة الجديدة،
+  // وتُنقل بيانات السنة المنتهية إلى النسخة المؤرشفة أعلاه دون حذفها.
+  t.attendance={}; t.payments=[]; t.holidays=[]; t.notes=[];
+  t.startsAt=newStart; t.endsAt=newEnd;
+  state.subscriptions.filter(s=>s.tenantId===t.id && isActive(s)).forEach(s=>{ s.startsAt=newStart; s.endsAt=newEnd; });
+  return snapshot;
+}
+function migrateTenantYear(id){
+  const t=state.tenants.find(x=>x.id===id) || tenant();
+  if(!t) return;
+  const newStart=prompt("بداية السنة الدراسية القادمة (YYYY-MM-DD):",addYear(t.startsAt||schoolYear().schoolYearStart));
+  if(!newStart) return;
+  const newEnd=prompt("نهاية السنة الدراسية القادمة (YYYY-MM-DD):",addYear(t.endsAt||schoolYear().schoolYearEnd));
+  if(!newEnd) return;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(newStart)||!/^\d{4}-\d{2}-\d{2}$/.test(newEnd)||newEnd<=newStart){
+    alert("تواريخ غير صالحة؛ أدخل بداية ونهاية بصيغة YYYY-MM-DD والنهاية بعد البداية."); return;
+  }
+  if(!confirm(`ترحيل «${t.name}» للسنة الدراسية القادمة ${newStart} ← ${newEnd}؟\nستُرحَّل المدارس والطلاب والسائقون والباصات النشطة، وتُؤرشف بيانات السنة المنتهية (الحضور والمالية والإجازات والملاحظات) كنسخة قابلة للاطلاع، وتُحدَّث فترة الاشتراك. ستؤخذ نسخة احتياطية إجبارية أولاً.`)) return;
+  backupTenant(t.id);
+  migrateOneTenant(t,newStart,newEnd);
+  save(); render();
+  alert("تم الترحيل للسنة الدراسية القادمة، وبيانات السنة المنتهية محفوظة في قسم المؤرشفة.");
+}
+function migrateAllTenantsYear(){
+  const newStart=prompt("بداية السنة الدراسية القادمة (YYYY-MM-DD):",addYear(schoolYear().schoolYearStart));
+  if(!newStart) return;
+  const newEnd=prompt("نهاية السنة الدراسية القادمة (YYYY-MM-DD):",addYear(schoolYear().schoolYearEnd));
+  if(!newEnd) return;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(newStart)||!/^\d{4}-\d{2}-\d{2}$/.test(newEnd)||newEnd<=newStart){
+    alert("تواريخ غير صالحة؛ أدخل بداية ونهاية بصيغة YYYY-MM-DD والنهاية بعد البداية."); return;
+  }
+  const list=activeOnly(state.tenants);
+  if(!confirm(`ترحيل جميع المشتركين النشطين (${list.length}) للسنة الدراسية القادمة ${newStart} ← ${newEnd}؟\nستُرحَّل مدارسهم وطلابهم وسائقوهم وباصاتهم النشطة، وتُؤرشف بيانات السنة المنتهية لكل مشترك، وتُحدَّث إعدادات السنة واشتراكاتهم. ستؤخذ نسخة احتياطية شاملة إجبارية أولاً.`)) return;
+  backupAll();
+  state.settings.schoolYearStart=newStart; state.settings.schoolYearEnd=newEnd;
+  list.forEach(t=>migrateOneTenant(t,newStart,newEnd));
+  save(); render();
+  alert("تم ترحيل جميع المشتركين النشطين للسنة الدراسية القادمة.");
+}
+function yearArchivesPanel(t){
+  const list=(t.yearArchives||[]).slice().reverse();
+  if(!list.length) return "";
+  return `<div class="card"><h3 class="font-black text-white mb-3">🗄️ سنوات دراسية مؤرشفة</h3>
+  <div class="space-y-2">${list.map(y=>{
+    const pays=y.payments||[], hols=y.holidays||[], notes=y.notes||[];
+    const attDays=Object.keys(y.attendance||{});
+    const collected=pays.filter(p=>p.type==="سداد").reduce((a,p)=>a+(parseFloat(p.amount)||0),0);
+    return `<details class="bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+      <summary class="cursor-pointer font-bold text-white">السنة ${esc(y.schoolYearStart)} ← ${esc(y.schoolYearEnd)} · أُرشفت ${esc((y.archivedAt||"").slice(0,10))}</summary>
+      <div class="mt-2 space-y-1 text-slate-300">
+        <div>الحضور: ${attDays.length} يوم مسجل · المالية: ${pays.length} حركة، المحصّل ${money(collected)} ر.س · الإجازات: ${hols.length} · الملاحظات: ${notes.length}</div>
+        <div class="text-slate-400">رُحّل للسنة التالية: ${(y.carried?.schools||[]).length} مدرسة، ${(y.carried?.students||[]).length} طالب، ${(y.carried?.drivers||[]).length} سائق، ${(y.carried?.buses||[]).length} باص.</div>
+        ${hols.map(x=>`<div>إجازة: ${esc(x.name)} — ${esc(x.date)}</div>`).join("")}
+        ${pays.map(x=>`<div>حركة مالية: ${esc(x.month)} · ${esc(x.type)} ${money(x.amount)} ر.س · ${esc(x.at||"")}</div>`).join("")}
+        ${notes.map(x=>`<div>ملاحظة من ${esc(x.from)}: ${esc(x.text)}</div>`).join("")}
+        ${attDays.map(d=>`<div>حضور ${esc(d)}: ${Object.values(y.attendance[d]||{}).filter(Boolean).length} طالب ركب</div>`).join("")}
+      </div></details>`;}).join("")}</div></div>`;
+}
+function ownerArchivedPanel(){
+  const sections=[
+    ["مشتركون مؤرشفون",archivedRows("tenant",state.tenants,null,x=>x.name)],
+    ["خطط مؤرشفة",archivedRows("plan",state.plans,null,x=>x.name)],
+    ["إعلانات مالك مؤرشفة",archivedRows("ad",state.ads,null,x=>x.advertiser+" — "+x.text)],
+    ["اشتراكات مؤرشفة",archivedRows("subscription",state.subscriptions,null,x=>{
+      const t=state.tenants.find(y=>y.id===x.tenantId); return (t?t.name:"مشترك")+" · "+x.startsAt+" ← "+x.endsAt;})]
+  ].filter(s=>s[1]);
+  const tenantAdsArchived=state.tenants.flatMap(t=>archivedOnly(t.adsOwn).map(a=>
+    `<div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+      <span class="font-bold text-white">${esc(t.name)}: ${esc(a.advertiser)} — ${esc(a.text)}</span>
+      <span class="text-slate-400">أُرشف ${esc((a.archivedAt||"").slice(0,10)||"—")}</span>
+      ${restoreBtn("tenantAd",a.id,t.id)}</div>`)).join("");
+  if(tenantAdsArchived) sections.push(["إعلانات مشتركين مؤرشفة",tenantAdsArchived]);
+  return `<div class="card"><h3 class="font-black text-white mb-3">🗄️ المؤرشفة</h3>
+    ${sections.length?sections.map(s=>`<h4 class="font-bold text-slate-200 mt-3 mb-2">${s[0]}</h4><div class="space-y-2">${s[1]}</div>`).join("")
+    :'<p class="text-slate-500 text-sm">لا عناصر مؤرشفة بعد. الأرشفة تُخفي العنصر من القوائم النشطة وتحفظه هنا للاستعادة، ولا تُحذف البيانات أبداً.</p>'}
+  </div>`;
+}
+function tenantArchivedPanel(t){
+  const sections=[
+    ["مدارس مؤرشفة",archivedRows("school",t.schools,t.id,x=>x.name)],
+    ["باصات مؤرشفة",archivedRows("bus",t.buses,t.id,x=>x.plate)],
+    ["سائقون مؤرشفون",archivedRows("driver",t.drivers,t.id,x=>x.name)],
+    ["طلاب مؤرشفون",archivedRows("student",t.students,t.id,x=>x.name)],
+    ["إجازات مؤرشفة",archivedRows("holiday",t.holidays,t.id,x=>x.name+" — "+x.date)],
+    ["ملاحظات مؤرشفة",archivedRows("note",t.notes,t.id,x=>x.from+": "+x.text)],
+    ["إعلاناتي المؤرشفة",archivedRows("tenantAd",t.adsOwn,t.id,x=>x.advertiser+" — "+x.text)],
+    ["حركات مالية مؤرشفة",archivedRows("payment",t.payments,t.id,x=>x.month+" · "+x.type+" "+money(x.amount)+" ر.س")]
+  ].filter(s=>s[1]);
+  return `<div class="card"><h3 class="font-black text-white mb-3">🗄️ المؤرشفة</h3>
+    ${sections.length?sections.map(s=>`<h4 class="font-bold text-slate-200 mt-3 mb-2">${s[0]}</h4><div class="space-y-2">${s[1]}</div>`).join("")
+    :'<p class="text-slate-500 text-sm">لا عناصر مؤرشفة بعد. الأرشفة تُخفي العنصر من القوائم النشطة وتحفظه هنا للاستعادة، ولا تُحذف البيانات أبداً.</p>'}
+  </div>${yearArchivesPanel(t)}`;
 }
 function backupPanel(scope, tenantId){
   return `<div class="card">
     <h3 class="font-black text-white mb-2">💾 النسخة الاحتياطية ${scope==="all"?"الشاملة (مالك المنصة)":"للمشترك"}</h3>
-    <p class="text-xs text-slate-400 mb-3">آخر نسخة: ${state.lastBackupAt?esc(state.lastBackupAt.slice(0,10)):"لا توجد بعد"} — يُنصح بنسخة أسبوعية على الأقل، ونسخة إجبارية قبل التصفير أو الاستعادة أو الحذف.</p>
+    <p class="text-xs text-slate-400 mb-3">آخر نسخة: ${state.lastBackupAt?esc(state.lastBackupAt.slice(0,10)):"لا توجد بعد"} — يُنصح بنسخة أسبوعية على الأقل، ونسخة إجبارية قبل الترحيل للسنة القادمة أو الاستعادة، وتشمل النسخ العناصر المؤرشفة والسنوات المؤرشفة.</p>
     <div class="flex flex-wrap gap-2">
       <button class="btn" onclick="${scope==="all"?"backupAll()":`backupTenant('${tenantId}')`}">تحميل نسخة JSON</button>
       <button class="btn2" onclick="backupEncrypted('${scope}','${tenantId||""}')">نسخة مشفرة بكلمة مرور</button>
       <label class="btn2 cursor-pointer">استعادة من ملف<input type="file" accept=".json" class="hidden" onchange="restoreBackup(event)"></label>
-      ${scope!=="all"?`<button class="btnDanger" onclick="resetTenant('${tenantId}')">تصفير بيانات المشترك</button>`:""}
+      ${scope!=="all"?`<button class="btnArchive" onclick="migrateTenantYear('${tenantId}')">ترحيل للسنة الدراسية القادمة</button>`:`<button class="btnArchive" onclick="migrateAllTenantsYear()">ترحيل جميع المشتركين للسنة القادمة</button>`}
     </div></div>`;
 }
 
@@ -339,7 +485,7 @@ function viewVisitor(){
   <section class="card">
     <h3 class="font-black text-white text-lg mb-3">خطط الاشتراك للسنة الدراسية ${esc(schoolYear().schoolYearStart)} ← ${esc(schoolYear().schoolYearEnd)}</h3>
     <div class="grid md:grid-cols-3 gap-3">
-    ${state.plans.map(p=>`<div class="bg-slate-900/60 border border-slate-700 rounded-xl p-4 text-center">
+    ${activeOnly(state.plans).map(p=>`<div class="bg-slate-900/60 border border-slate-700 rounded-xl p-4 text-center">
       <div class="font-black text-white">${esc(p.name)}</div>
       <div class="text-3xl font-black text-emerald-400 my-2">${money(p.price)} <span class="text-sm">ر.س/${esc(p.period)}</span></div>
       <ul class="text-sm text-slate-300 space-y-1">
@@ -377,15 +523,15 @@ function submitSubscribe(e,planId){
 
 /* ---------- لوحة مالك المنصة ---------- */
 function viewOwner(){
-  const revenue=state.subscriptions.filter(s=>s.status==="مدفوع").reduce((a,s)=>a+(parseFloat(s.amount)||0),0);
-  const tenantAds=state.tenants.flatMap(t=>(t.adsOwn||[]).map(a=>({...a,tenantId:t.id,tenantName:t.name})));
-  const adRevenue=state.ads.filter(a=>a.paid).reduce((a,x)=>a+(parseFloat(x.price)||0),0)
+  const revenue=activeOnly(state.subscriptions).filter(s=>s.status==="مدفوع").reduce((a,s)=>a+(parseFloat(s.amount)||0),0);
+  const tenantAds=activeOnly(state.tenants).flatMap(t=>activeOnly(t.adsOwn).map(a=>({...a,tenantId:t.id,tenantName:t.name})));
+  const adRevenue=activeOnly(state.ads).filter(a=>a.paid).reduce((a,x)=>a+(parseFloat(x.price)||0),0)
     + tenantAds.filter(a=>a.paid).reduce((a,x)=>a+(parseFloat(x.price)||0),0);
   const stat=(l,v)=>`<div class="card text-center"><div class="text-xs text-slate-400">${l}</div><div class="text-2xl font-black text-white mt-1">${v}</div></div>`;
   return `<h2 class="text-2xl font-black text-white">لوحة مالك المنصة</h2>
   <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-    ${stat("المشتركون",state.tenants.length)}${stat("إيراد الاشتراكات المدفوعة",money(revenue)+" ر.س")}
-    ${stat("إيراد الإعلانات",money(adRevenue)+" ر.س")}${stat("إعلانات نشطة",state.ads.filter(a=>a.active).length)}
+    ${stat("المشتركون",activeOnly(state.tenants).length)}${stat("إيراد الاشتراكات المدفوعة",money(revenue)+" ر.س")}
+    ${stat("إيراد الإعلانات",money(adRevenue)+" ر.س")}${stat("إعلانات نشطة",activeOnly(state.ads).filter(a=>a.active).length)}
   </div>
   <div class="card">
     <h3 class="font-black text-white mb-3">إعدادات المنصة والسنة الدراسية</h3>
@@ -402,43 +548,44 @@ function viewOwner(){
     <button class="btn" onclick="editTenant()">+ مشترك جديد</button></div>
     <div class="overflow-x-auto"><table class="w-full text-sm">
       <thead><tr class="text-slate-400 text-right"><th class="p-2">المشترك</th><th>النوع</th><th>الخطة</th><th>الحالة</th><th>ينتهي</th><th>طلاب/باصات</th><th>إجراءات</th></tr></thead>
-      <tbody>${state.tenants.map(t=>`<tr class="border-t border-slate-700">
+      <tbody>${activeOnly(state.tenants).map(t=>`<tr class="border-t border-slate-700">
         <td class="p-2 font-bold text-white">${esc(t.name)}</td><td>${esc(t.type)}</td><td>${esc(planOf(t).name||"")}</td>
-        <td>${esc(t.status)}</td><td>${esc(t.endsAt)}</td><td>${t.students.length}/${t.buses.length}</td>
+        <td>${esc(t.status)}</td><td>${esc(t.endsAt)}</td><td>${activeOnly(t.students).length}/${activeOnly(t.buses).length}</td>
         <td class="whitespace-nowrap py-2">
           <button class="btn2 !py-1 !px-2 text-xs" onclick="openTenant('${t.id}')">فتح</button>
           <button class="btn2 !py-1 !px-2 text-xs" onclick="editTenant('${t.id}')">تعديل</button>
           <button class="btn2 !py-1 !px-2 text-xs" onclick="backupTenant('${t.id}')">نسخة</button>
-          <button class="btnDanger text-xs" onclick="deleteWithBackup('tenant','${t.id}')">حذف</button>
+          <button class="btnArchive !py-1 !px-2 text-xs" onclick="migrateTenantYear('${t.id}')">ترحيل للسنة القادمة</button>
+          ${archiveBtn("tenant",t.id)}
         </td></tr>`).join("")}</tbody></table></div>
   </div>
   <div class="card">
     <div class="flex flex-wrap justify-between gap-2 mb-3"><h3 class="font-black text-white">خطط الاشتراك وحدودها</h3>
     <button class="btn" onclick="editPlan()">+ خطة</button></div>
-    <div class="grid md:grid-cols-3 gap-3">${state.plans.map(p=>`<div class="bg-slate-900/60 border border-slate-700 rounded-xl p-3">
+    <div class="grid md:grid-cols-3 gap-3">${activeOnly(state.plans).map(p=>`<div class="bg-slate-900/60 border border-slate-700 rounded-xl p-3">
       <div class="font-black text-white">${esc(p.name)} — ${money(p.price)} ر.س/${esc(p.period)}</div>
       <div class="text-xs text-slate-400 mt-1">مدارس ${p.maxSchools} · باصات ${p.maxBuses} · طلاب ${p.maxStudents} · سائقون ${p.maxDrivers}</div>
       <div class="flex gap-2 mt-2"><button class="btn2 !py-1 text-xs" onclick="editPlan('${p.id}')">تعديل</button>
-      <button class="btnDanger text-xs" onclick="deleteWithBackup('plan','${p.id}')">حذف</button></div></div>`).join("")}</div>
+      ${archiveBtn("plan",p.id)}</div></div>`).join("")}</div>
   </div>
   <div class="card">
     <h3 class="font-black text-white mb-3">الاشتراكات وحالتها</h3>
-    <div class="space-y-2">${state.subscriptions.map(s=>{const t=state.tenants.find(x=>x.id===s.tenantId);
+    <div class="space-y-2">${activeOnly(state.subscriptions).map(s=>{const t=state.tenants.find(x=>x.id===s.tenantId);
       return `<div class="flex flex-wrap justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
       <span class="text-white font-bold">${esc(t?t.name:"—")}</span><span>${money(s.amount)} ر.س</span>
       <span>${esc(s.startsAt)} ← ${esc(s.endsAt)}</span>
       <select class="inp !w-auto !py-1" onchange="setSubStatus('${s.id}',this.value)">
         ${["تجريبي","مدفوع","متأخر","منتهٍ"].map(x=>`<option ${x===s.status?"selected":""}>${x}</option>`).join("")}
-      </select></div>`;}).join("")}</div>
+      </select>${archiveBtn("subscription",s.id)}</div>`;}).join("")}</div>
   </div>
   <div class="card">
     <div class="flex flex-wrap justify-between gap-2 mb-3"><h3 class="font-black text-white">📣 الإعلانات المدفوعة والبنر المستطيل</h3>
     <button class="btn" onclick="editAd()">+ إعلان</button></div>
-    <div class="space-y-2">${state.ads.map(a=>`<div class="flex flex-wrap justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+    <div class="space-y-2">${activeOnly(state.ads).map(a=>`<div class="flex flex-wrap justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
       <span class="font-bold text-white">${esc(a.advertiser)}</span><span class="text-slate-300">${esc(a.text)}</span>
       <span>${esc(a.startsAt)} ← ${esc(a.endsAt)}</span><span>${money(a.price)} ر.س · ${a.paid?"مدفوع":"غير مدفوع"} · ${a.active?"مفعّل":"موقوف"}</span>
       <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editAd('${a.id}')">تعديل</button>
-      <button class="btnDanger text-xs" onclick="deleteWithBackup('ad','${a.id}')">حذف</button></span></div>`).join("")||'<p class="text-slate-500 text-sm">لا إعلانات؛ يظهر بنر «أعلن هنا» الافتراضي.</p>'}</div>
+      ${archiveBtn("ad",a.id)}</span></div>`).join("")||'<p class="text-slate-500 text-sm">لا إعلانات؛ يظهر بنر «أعلن هنا» الافتراضي.</p>'}</div>
   </div>
   <div class="card">
     <h3 class="font-black text-white mb-3">📣 إعلانات المشتركين الخاصة (الأول مجاناً، والإضافي مدفوع)</h3>
@@ -448,6 +595,7 @@ function viewOwner(){
       ${!a.free&&!a.paid?`<button class="btn !py-1 text-xs" onclick="markTenantAdPaid('${a.tenantId}','${a.id}')">تسجيل السداد وتفعيل</button>`:""}
     </div>`).join("")||'<p class="text-slate-500 text-sm">لا إعلانات مشتركين بعد.</p>'}</div>
   </div>
+  ${ownerArchivedPanel()}
   ${backupPanel("all")}`;
 }
 function openTenant(id){ currentTenantId=id; role="tenant"; render(); }
@@ -465,73 +613,77 @@ function setSubStatus(id,v){ const s=state.subscriptions.find(x=>x.id===id); s.s
 /* ---------- لوحة مدير المشترك ---------- */
 function limitCheck(t,kind){
   const p=planOf(t), map={schools:p.maxSchools,buses:p.maxBuses,students:p.maxStudents,drivers:p.maxDrivers};
-  if(t[kind].length>=(map[kind]||Infinity)){ alert(`بلغت حد خطتك (${map[kind]}). رقِّ الخطة من مالك المنصة.`); return false; }
+  if(activeOnly(t[kind]).length>=(map[kind]||Infinity)){ alert(`بلغت حد خطتك (${map[kind]}). رقِّ الخطة من مالك المنصة.`); return false; }
   return true;
 }
 function viewTenant(){
   const t=tenant(); if(!t) return '<div class="card">لا مشتركين بعد.</div>';
   const tabs=[["dashboard","لوحة المؤشرات"],["schools","المدارس"],["buses","الباصات والسائقون"],["students","الطلاب"],
-    ["route","المسار والخريطة"],["finance","المالية والخصومات"],["ads","إعلاناتي"],["holidays","الإجازات"],["notes","ملاحظات أولياء الأمور"],["backup","النسخ الاحتياطي"]];
+    ["route","المسار والخريطة"],["finance","المالية والخصومات"],["ads","إعلاناتي"],["holidays","الإجازات"],["notes","ملاحظات أولياء الأمور"],["archived","المؤرشفة"],["backup","النسخ الاحتياطي"]];
   let body="";
   if(tenantTab==="dashboard"){
     const m=today().slice(0,7);
-    const collected=t.payments.filter(p=>p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0);
-    const due=t.students.reduce((a,s)=>a+studentMonthDue(t,s,m),0);
+    const collected=activePayments(t).filter(p=>p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0);
+    const due=activeOnly(t.students).reduce((a,s)=>a+studentMonthDue(t,s,m),0);
     const stat=(l,v)=>`<div class="card text-center"><div class="text-xs text-slate-400">${l}</div><div class="text-2xl font-black text-white mt-1">${v}</div></div>`;
     body=`<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      ${stat("المدارس",t.schools.length)}${stat("الباصات",t.buses.length)}${stat("الطلاب",t.students.length)}${stat("السائقون",t.drivers.length)}
+      ${stat("المدارس",activeOnly(t.schools).length)}${stat("الباصات",activeOnly(t.buses).length)}${stat("الطلاب",activeOnly(t.students).length)}${stat("السائقون",activeOnly(t.drivers).length)}
       ${stat("مستحق الشهر",money(due)+" ر.س")}${stat("المحصّل",money(collected)+" ر.س")}
-      ${stat("ملاحظات غير مقروءة",t.notes.filter(n=>!n.read).length)}
+      ${stat("ملاحظات غير مقروءة",activeOnly(t.notes).filter(n=>!n.read).length)}
       ${stat("حالة الاشتراك",esc(t.status)+" حتى "+esc(t.endsAt))}</div>
       ${isHoliday(today(),t.holidays)?'<div class="card text-amber-300">اليوم عطلة (جمعة/سبت أو إجازة رسمية ممددة)؛ لا رحلات.</div>':''}`;
   }
   if(tenantTab==="schools") body=`<div class="card"><div class="flex justify-between mb-3"><h3 class="font-black text-white">المدارس</h3>
     <button class="btn" onclick="editSchool()">+ مدرسة</button></div>
-    ${t.schools.map(s=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+    ${activeOnly(t.schools).map(s=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
       <span class="font-bold text-white">${esc(s.name)}</span><span>رسوم شهرية ${money(s.monthlyFee)} ر.س</span>
-      <span>${t.students.filter(x=>x.schoolId===s.id).length} طالب</span>
-      <button class="btn2 !py-1 text-xs" onclick="editSchool('${s.id}')">تعديل</button></div>`).join("")||'<p class="text-slate-500">لا مدارس بعد.</p>'}</div>`;
+      <span>${activeOnly(t.students).filter(x=>x.schoolId===s.id).length} طالب</span>
+      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editSchool('${s.id}')">تعديل</button>${archiveBtn("school",s.id,t.id)}</span></div>`).join("")||'<p class="text-slate-500">لا مدارس نشطة بعد.</p>'}</div>`;
   if(tenantTab==="buses") body=`<div class="card"><div class="flex flex-wrap justify-between gap-2 mb-3"><h3 class="font-black text-white">الباصات</h3>
     <button class="btn" onclick="editBus()">+ باص</button></div>
-    ${t.buses.map(b=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+    ${activeOnly(t.buses).map(b=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
       <span class="font-bold text-white">${esc(b.plate)}</span><span>سعة ${b.capacity}</span>
       <span>${esc((t.schools.find(s=>s.id===b.schoolId)||{}).name||"")}</span>
       <span>${esc((t.drivers.find(d=>d.id===b.driverId)||{}).name||"بلا سائق")}</span>
-      <button class="btn2 !py-1 text-xs" onclick="editBus('${b.id}')">تعديل</button></div>`).join("")}</div>
+      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editBus('${b.id}')">تعديل</button>${archiveBtn("bus",b.id,t.id)}</span></div>`).join("")}</div>
     <div class="card"><div class="flex justify-between mb-3"><h3 class="font-black text-white">السائقون</h3>
     <button class="btn" onclick="editDriver()">+ سائق</button></div>
-    ${t.drivers.map(d=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+    ${activeOnly(t.drivers).map(d=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
       <span class="font-bold text-white">${esc(d.name)}</span><span dir="ltr">${esc(d.phone)}</span><span>${esc(d.email)}</span>
-      <button class="btn2 !py-1 text-xs" onclick="editDriver('${d.id}')">تعديل</button></div>`).join("")}</div>`;
+      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editDriver('${d.id}')">تعديل</button>${archiveBtn("driver",d.id,t.id)}</span></div>`).join("")}</div>`;
   if(tenantTab==="students") body=`<div class="card"><div class="flex justify-between mb-3"><h3 class="font-black text-white">الطلاب</h3>
     <button class="btn" onclick="editStudent()">+ طالب</button></div>
-    ${t.students.map(s=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+    ${activeOnly(t.students).map(s=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
       <span class="font-bold text-white">${esc(s.name)}</span>
       <span>${esc((t.schools.find(x=>x.id===s.schoolId)||{}).name||"")}</span>
       <span>ولي الأمر: ${esc(s.parentName)} <span dir="ltr">${esc(s.parentPhone)}</span></span>
       <span>مستحق الشهر: ${money(studentMonthDue(t,s,today().slice(0,7)))} ر.س${s.exempt?" (معفى)":""}</span>
-      <button class="btn2 !py-1 text-xs" onclick="editStudent('${s.id}')">تعديل</button></div>`).join("")}</div>`;
+      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editStudent('${s.id}')">تعديل</button>${archiveBtn("student",s.id,t.id)}</span></div>`).join("")}</div>`;
   if(tenantTab==="route") body=routePanel(t);
   if(tenantTab==="finance") body=financePanel(t);
   if(tenantTab==="holidays") body=`<div class="card"><div class="flex justify-between mb-3"><h3 class="font-black text-white">الإجازات الرسمية</h3>
     <button class="btn" onclick="editHoliday()">+ إجازة</button></div>
     <p class="text-xs text-slate-400 mb-2">العطلة الأسبوعية جمعة وسبت. إجازة الاثنين تمدد الأحد والاثنين، وإجازة الأربعاء تمدد الأربعاء والخميس.</p>
-    ${t.holidays.map(h=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+    ${activeOnly(t.holidays).map(h=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
       <span class="font-bold text-white">${esc(h.name)}</span><span>${esc(h.date)}</span>
-      <span class="text-amber-300">أيام العطلة الفعلية: ${extendHoliday(h.date).join(" ، ")}</span></div>`).join("")}</div>`;
+      <span class="text-amber-300">أيام العطلة الفعلية: ${extendHoliday(h.date).join(" ، ")}</span>
+      ${archiveBtn("holiday",h.id,t.id)}</div>`).join("")}</div>`;
   if(tenantTab==="notes") body=`<div class="card"><h3 class="font-black text-white mb-3">ملاحظات أولياء الأمور</h3>
-    ${t.notes.map(n=>`<div class="border-t border-slate-700 py-2 text-sm">
+    ${activeOnly(t.notes).map(n=>`<div class="border-t border-slate-700 py-2 text-sm">
       <div class="flex justify-between"><b class="text-white">${esc(n.from)}</b><span class="text-slate-500">${esc(n.at)} ${n.read?"":"· غير مقروءة"}</span></div>
       <p class="text-slate-300 mt-1">${esc(n.text)}</p>
-      ${n.read?"":`<button class="btn2 !py-1 text-xs mt-1" onclick="markNoteRead('${n.id}')">تعليم كمقروءة</button>`}
+      <span class="flex gap-2 mt-1">${n.read?"":`<button class="btn2 !py-1 text-xs" onclick="markNoteRead('${n.id}')">تعليم كمقروءة</button>`}${archiveBtn("note",n.id,t.id)}</span>
     </div>`).join("")||'<p class="text-slate-500">لا ملاحظات.</p>'}</div>`;
   if(tenantTab==="ads") body=tenantAdsPanel(t);
+  if(tenantTab==="archived") body=tenantArchivedPanel(t);
   if(tenantTab==="backup") body=backupPanel("tenant",t.id);
   return `<div class="flex flex-wrap items-center justify-between gap-2">
     <h2 class="text-2xl font-black text-white">${esc(t.name)}</h2>
+    <span class="flex flex-wrap gap-2">
+    <button class="btnArchive" onclick="migrateTenantYear('${t.id}')">ترحيل للسنة الدراسية القادمة</button>
     <select class="inp !w-auto" onchange="currentTenantId=this.value;render()">
-      ${state.tenants.map(x=>`<option value="${x.id}" ${x.id===t.id?"selected":""}>${esc(x.name)}</option>`).join("")}
-    </select></div>
+      ${activeOnly(state.tenants).map(x=>`<option value="${x.id}" ${x.id===t.id?"selected":""}>${esc(x.name)}</option>`).join("")}
+    </select></span></div>
   ${expiryAlert(t)}
   ${tenantBanner(t)}
   <nav class="flex gap-2 overflow-x-auto pb-1">${tabs.map(x=>`<button class="tab ${tenantTab===x[0]?"active":""}" onclick="tenantTab='${x[0]}';render()">${x[1]}</button>`).join("")}</nav>
@@ -625,7 +777,7 @@ function formatKB(bytes){
 /* ---------- إعلانات المشترك الخاصة ---------- */
 function tenantActiveAd(t){
   const d=today();
-  return (t.adsOwn||[]).find(a=>a.active && (a.free||a.paid) && a.startsAt<=d && a.endsAt>=d);
+  return activeOnly(t.adsOwn).find(a=>a.active && (a.free||a.paid) && a.startsAt<=d && a.endsAt>=d);
 }
 function tenantBanner(t){
   const a=tenantActiveAd(t);
@@ -642,12 +794,12 @@ function tenantAdsPanel(t){
     <div class="flex flex-wrap justify-between gap-2 mb-3"><h3 class="font-black text-white">📣 إعلاناتي في بنري الخاص</h3>
     <button class="btn" onclick="editTenantAd()">+ إعلان</button></div>
     <p class="text-xs text-slate-400 mb-3">إعلانك الأول مجاناً، وكل إعلان إضافي برسوم ${money(fee)} ر.س يحددها مالك المنصة، ولا يُفعَّل المدفوع قبل تسجيل سداده لدى المالك. هذه الإعلانات تظهر في واجهتك وبوابات سائقيك وأولياء أمورك، وتختلف عن إعلانات مالك المنصة في البنر الرئيسي.</p>
-    <div class="space-y-2">${(t.adsOwn||[]).map(a=>`<div class="flex flex-wrap justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+    <div class="space-y-2">${activeOnly(t.adsOwn).map(a=>`<div class="flex flex-wrap justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
       <span class="font-bold text-white">${esc(a.advertiser)}</span><span class="text-slate-300">${esc(a.text)}</span>
       <span>${esc(a.startsAt)} ← ${esc(a.endsAt)}</span>
       <span>${a.free?"مجاني":money(a.price)+" ر.س · "+(a.paid?"مدفوع":"بانتظار السداد")} · ${a.active&&(a.free||a.paid)?"مفعّل":"موقوف"}</span>
       <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editTenantAd('${a.id}')">تعديل</button>
-      <button class="btnDanger text-xs" onclick="deleteTenantAd('${a.id}')">حذف</button></span></div>`).join("")
+      ${archiveBtn("tenantAd",a.id,t.id)}</span></div>`).join("")
       ||'<p class="text-slate-500 text-sm">لا إعلانات بعد؛ أول إعلان تضيفه مجاني.</p>'}</div></div>`;
 }
 function editTenantAd(id){
@@ -677,18 +829,14 @@ function saveTenantAd(e,id){ e.preventDefault(); const f=new FormData(e.target),
   save(); closeModal(); render();
   if(!free&&!paid) alert("حُفظ الإعلان موقوفاً؛ يُفعَّل بعد سداد رسومه الإضافية وتسجيلها لدى مالك المنصة.");
 }
-function deleteTenantAd(id){
-  if(!confirm("حذف هذا الإعلان من بنرك؟")) return;
-  const t=tenant(); t.adsOwn=(t.adsOwn||[]).filter(a=>a.id!==id); save(); render();
-}
 
 /* ---------- المالية ---------- */
 function financePanel(t){
   const m=today().slice(0,7), d=t.discounts;
-  const rows=t.students.map(s=>{
+  const rows=activeOnly(t.students).map(s=>{
     const due=studentMonthDue(t,s,m);
-    const paid=t.payments.filter(p=>p.studentId===s.id&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0);
-    const refunded=t.payments.filter(p=>p.studentId===s.id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
+    const paid=activePayments(t).filter(p=>p.studentId===s.id&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0);
+    const refunded=activePayments(t).filter(p=>p.studentId===s.id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
     return {s,due,paid,refunded,net:paid-refunded};
   });
   return `<div class="card">
@@ -713,9 +861,10 @@ function financePanel(t){
         ${r.net>0?`<button class="btn2 !py-1 text-xs" onclick="refundMonth('${r.s.id}')">استرداد</button>`:""}
       </span></div>`).join("")}
     <h4 class="font-black text-white mt-4 mb-2">سجل الحركات</h4>
-    ${t.payments.slice().reverse().map(p=>`<div class="flex justify-between border-t border-slate-700 py-1.5 text-sm">
+    ${activePayments(t).slice().reverse().map(p=>`<div class="flex justify-between border-t border-slate-700 py-1.5 text-sm">
       <span>${esc((t.students.find(s=>s.id===p.studentId)||{}).name||"")}</span><span>${esc(p.month)}</span>
-      <span>${esc(p.type)} ${money(p.amount)} ر.س</span><span class="text-slate-500">${esc(p.at)}</span></div>`).join("")||'<p class="text-slate-500 text-sm">لا حركات بعد.</p>'}
+      <span>${esc(p.type)} ${money(p.amount)} ر.س</span><span class="text-slate-500">${esc(p.at)}</span>
+      ${archiveBtn("payment",p.id,t.id)}</div>`).join("")||'<p class="text-slate-500 text-sm">لا حركات نشطة بعد.</p>'}
   </div>`;
 }
 function saveDiscounts(e){ e.preventDefault(); const f=new FormData(e.target), t=tenant();
@@ -725,8 +874,8 @@ function saveDiscounts(e){ e.preventDefault(); const f=new FormData(e.target), t
 function payMonth(studentId){
   const t=tenant(), s=t.students.find(x=>x.id===studentId), m=today().slice(0,7);
   const due=studentMonthDue(t,s,m);
-  const paid=t.payments.filter(p=>p.studentId===studentId&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
-            -t.payments.filter(p=>p.studentId===studentId&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
+  const paid=activePayments(t).filter(p=>p.studentId===studentId&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
+            -activePayments(t).filter(p=>p.studentId===studentId&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
   const remaining=due-paid; if(remaining<=0) return;
   if(!confirm(`تأكيد سداد الشهر الكامل ${m} للطالب ${s.name} بمبلغ ${money(remaining)} ر.س؟ لا يقبل سداد جزئي.`)) return;
   t.payments.push({id:uid("p"),studentId,month:m,amount:remaining,type:"سداد",at:today()});
@@ -734,8 +883,8 @@ function payMonth(studentId){
 }
 function refundMonth(studentId){
   const t=tenant(), s=t.students.find(x=>x.id===studentId), m=today().slice(0,7);
-  const net=t.payments.filter(p=>p.studentId===studentId&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
-           -t.payments.filter(p=>p.studentId===studentId&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
+  const net=activePayments(t).filter(p=>p.studentId===studentId&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
+           -activePayments(t).filter(p=>p.studentId===studentId&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
   if(net<=0) return;
   if(!confirm(`استرداد ${money(net)} ر.س عن شهر ${m} للطالب ${s.name}؟ بعد الاسترداد يمكن إعفاء الشهر.`)) return;
   t.payments.push({id:uid("p"),studentId,month:m,amount:net,type:"استرداد",at:today()});
@@ -759,7 +908,7 @@ function orderRoute(start, stops, end){ // أقرب جار لأسرع مسار �
 }
 function routeData(t,bus){
   const school=t.schools.find(s=>s.id===bus.schoolId)||{name:"المدرسة",lat:24.7136,lng:46.6753};
-  const stops=t.students.filter(s=>s.busId===bus.id)
+  const stops=activeOnly(t.students).filter(s=>s.busId===bus.id)
     .map(s=>({id:s.id,label:s.name,lat:parseFloat(s.homeLat),lng:parseFloat(s.homeLng)}))
     .filter(s=>isFinite(s.lat)&&isFinite(s.lng));
   const depot={label:"نقطة الانطلاق",lat:parseFloat(bus.depotLat),lng:parseFloat(bus.depotLng)};
@@ -769,8 +918,8 @@ function routeData(t,bus){
     back:orderRoute(schoolPt,stops,depot)};
 }
 function routePanel(t){
-  if(!t.buses.length) return '<div class="card">أضف باصاً أولاً لعرض المسار.</div>';
-  const bus=t.buses[0], r=routeData(t,bus);
+  if(!activeOnly(t.buses).length) return '<div class="card">أضف باصاً نشطاً أولاً لعرض المسار.</div>';
+  const bus=activeOnly(t.buses)[0], r=routeData(t,bus);
   const list=(title,route,from,to)=>`<div><h4 class="font-black text-white mb-2">${title} — ${route.total.toFixed(1)} كم</h4>
     <ol class="text-sm space-y-1 text-slate-300">
       <li>🏁 ${esc(from)}</li>
@@ -788,7 +937,7 @@ function routePanel(t){
 let mapInstance=null;
 function drawMap(t,busId){
   const el=document.getElementById("map"); if(!el) return;
-  const bus=t.buses.find(b=>b.id===busId)||t.buses[0]; if(!bus) return;
+  const bus=activeOnly(t.buses).find(b=>b.id===busId)||activeOnly(t.buses)[0]; if(!bus) return;
   if(!window.L){ document.getElementById("mapFallback")?.classList.remove("hidden"); return; }
   try{
     if(mapInstance){ mapInstance.remove(); mapInstance=null; }
@@ -806,10 +955,10 @@ function drawMap(t,busId){
 
 /* ---------- واجهة السائق ---------- */
 function viewDriver(){
-  const t=tenant(); if(!t||!t.drivers.length) return '<div class="card">لا سائقين بعد.</div>';
-  const driver=t.drivers[0], bus=t.buses.find(b=>b.id===driver.busId)||t.buses[0];
+  const t=tenant(); if(!t||!activeOnly(t.drivers).length) return '<div class="card">لا سائقين نشطين بعد.</div>';
+  const driver=activeOnly(t.drivers)[0], bus=activeOnly(t.buses).find(b=>b.id===driver.busId)||activeOnly(t.buses)[0];
   const day=today(), att=t.attendance[day]||{};
-  const students=bus?t.students.filter(s=>s.busId===bus.id):[];
+  const students=bus?activeOnly(t.students).filter(s=>s.busId===bus.id):[];
   return `<h2 class="text-2xl font-black text-white">مرحباً ${esc(driver.name)} 🚌</h2>
   ${tenantBanner(t)}
   ${isHoliday(day,t.holidays)?'<div class="card text-amber-300">اليوم عطلة؛ لا رحلات.</div>':""}
@@ -865,7 +1014,7 @@ function toggleBoarding(studentId){
 function viewParent(){
   const t=tenant(); if(!t) return '<div class="card">لا بيانات بعد.</div>';
   const phone=localStorage.getItem("smartBusParentPhone")||"0551112233";
-  const kids=t.students.filter(s=>s.parentPhone===phone);
+  const kids=activeOnly(t.students).filter(s=>s.parentPhone===phone);
   const m=today().slice(0,7), day=today(), att=t.attendance[day]||{};
   return `<h2 class="text-2xl font-black text-white">بوابة ولي الأمر</h2>
   ${tenantBanner(t)}
@@ -876,10 +1025,10 @@ function viewParent(){
     <p class="text-xs text-slate-500 mt-2">إنتاجياً يدخل ولي الأمر بحساب بريد وكلمة مرور ويرى أبناءه فقط بقواعد Firestore.</p>
   </div>
   ${kids.map(s=>{
-    const bus=t.buses.find(b=>b.id===s.busId), school=t.schools.find(x=>x.id===s.schoolId);
+    const bus=activeOnly(t.buses).find(b=>b.id===s.busId), school=t.schools.find(x=>x.id===s.schoolId);
     const due=studentMonthDue(t,s,m);
-    const net=t.payments.filter(p=>p.studentId===s.id&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
-             -t.payments.filter(p=>p.studentId===s.id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
+    const net=activePayments(t).filter(p=>p.studentId===s.id&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
+             -activePayments(t).filter(p=>p.studentId===s.id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
     return `<div class="card">
       <div class="flex flex-wrap justify-between gap-2">
         <h3 class="font-black text-white text-lg">${esc(s.name)}</h3>
@@ -924,7 +1073,7 @@ function editTenant(id){
   openModal(id?"تعديل مشترك":"مشترك جديد",`<form onsubmit="saveTenant(event,'${id||""}')" class="space-y-3">
     ${field("الاسم","name",t.name,"text","required")}
     <div><label class="lbl">النوع</label><select class="inp" name="type">${["شركة","مؤسسة","فرد"].map(x=>`<option ${x===t.type?"selected":""}>${x}</option>`).join("")}</select></div>
-    <div><label class="lbl">الخطة</label><select class="inp" name="planId">${state.plans.map(p=>`<option value="${p.id}" ${p.id===t.planId?"selected":""}>${esc(p.name)}</option>`).join("")}</select></div>
+    <div><label class="lbl">الخطة</label><select class="inp" name="planId">${activeOnly(state.plans).map(p=>`<option value="${p.id}" ${p.id===t.planId?"selected":""}>${esc(p.name)}</option>`).join("")}</select></div>
     <div><label class="lbl">الحالة</label><select class="inp" name="status">${["تجريبي","نشط","متأخر","منتهٍ"].map(x=>`<option ${x===t.status?"selected":""}>${x}</option>`).join("")}</select></div>
     <div class="grid grid-cols-2 gap-3">${field("بداية اشتراك السنة الدراسية","startsAt",t.startsAt||schoolYear().schoolYearStart,"date")}
     ${field("نهاية اشتراك السنة الدراسية","endsAt",t.endsAt,"date")}</div>
@@ -992,11 +1141,11 @@ function saveSchool(e,id){ e.preventDefault(); const f=new FormData(e.target), t
   save(); closeModal(); render(); }
 function editBus(id){
   const t=tenant(); if(!id&&!limitCheck(t,"buses"))return;
-  const b=t.buses.find(x=>x.id===id)||{plate:"",capacity:30,depotLat:24.70,depotLng:46.66,schoolId:t.schools[0]?.id||"",driverId:""};
+  const b=t.buses.find(x=>x.id===id)||{plate:"",capacity:30,depotLat:24.70,depotLng:46.66,schoolId:activeOnly(t.schools)[0]?.id||"",driverId:""};
   openModal(id?"تعديل باص":"باص جديد",`<form onsubmit="saveBus(event,'${id||""}')" class="space-y-3">
     ${field("رقم اللوحة","plate",b.plate,"text","required")}${field("السعة","capacity",b.capacity,"number","min=1")}
-    <div><label class="lbl">المدرسة</label><select class="inp" name="schoolId">${t.schools.map(s=>`<option value="${s.id}" ${s.id===b.schoolId?"selected":""}>${esc(s.name)}</option>`).join("")}</select></div>
-    <div><label class="lbl">السائق</label><select class="inp" name="driverId"><option value="">بلا سائق</option>${t.drivers.map(d=>`<option value="${d.id}" ${d.id===b.driverId?"selected":""}>${esc(d.name)}</option>`).join("")}</select></div>
+    <div><label class="lbl">المدرسة</label><select class="inp" name="schoolId">${activeOnly(t.schools).map(s=>`<option value="${s.id}" ${s.id===b.schoolId?"selected":""}>${esc(s.name)}</option>`).join("")}</select></div>
+    <div><label class="lbl">السائق</label><select class="inp" name="driverId"><option value="">بلا سائق</option>${activeOnly(t.drivers).map(d=>`<option value="${d.id}" ${d.id===b.driverId?"selected":""}>${esc(d.name)}</option>`).join("")}</select></div>
     <div class="grid grid-cols-2 gap-3">${field("عرض نقطة الانطلاق","depotLat",b.depotLat,"number","step=any")}${field("طول نقطة الانطلاق","depotLng",b.depotLng,"number","step=any")}</div>
     <button class="btn w-full">حفظ</button></form>`);
 }
@@ -1012,7 +1161,7 @@ function editDriver(id){
   openModal(id?"تعديل سائق":"سائق جديد",`<form onsubmit="saveDriver(event,'${id||""}')" class="space-y-3">
     ${field("الاسم","name",d.name,"text","required")}${field("الجوال","phone",d.phone)}
     ${field("البريد (لحساب الدخول)","email",d.email,"email")}
-    <div><label class="lbl">الباص</label><select class="inp" name="busId"><option value="">بلا باص</option>${t.buses.map(b=>`<option value="${b.id}" ${b.id===d.busId?"selected":""}>${esc(b.plate)}</option>`).join("")}</select></div>
+    <div><label class="lbl">الباص</label><select class="inp" name="busId"><option value="">بلا باص</option>${activeOnly(t.buses).map(b=>`<option value="${b.id}" ${b.id===d.busId?"selected":""}>${esc(b.plate)}</option>`).join("")}</select></div>
     <button class="btn w-full">حفظ</button></form>`);
 }
 function saveDriver(e,id){ e.preventDefault(); const f=new FormData(e.target), t=tenant();
@@ -1022,13 +1171,13 @@ function saveDriver(e,id){ e.preventDefault(); const f=new FormData(e.target), t
   save(); closeModal(); render(); }
 function editStudent(id){
   const t=tenant(); if(!id&&!limitCheck(t,"students"))return;
-  const s=t.students.find(x=>x.id===id)||{name:"",schoolId:t.schools[0]?.id||"",busId:t.buses[0]?.id||"",
+  const s=t.students.find(x=>x.id===id)||{name:"",schoolId:activeOnly(t.schools)[0]?.id||"",busId:activeOnly(t.buses)[0]?.id||"",
     parentName:"",parentPhone:"",parentEmail:"",homeLat:24.72,homeLng:46.68,
     earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false};
   openModal(id?"تعديل طالب":"طالب جديد",`<form onsubmit="saveStudent(event,'${id||""}')" class="space-y-3">
     ${field("اسم الطالب","name",s.name,"text","required")}
-    <div><label class="lbl">المدرسة</label><select class="inp" name="schoolId">${t.schools.map(x=>`<option value="${x.id}" ${x.id===s.schoolId?"selected":""}>${esc(x.name)}</option>`).join("")}</select></div>
-    <div><label class="lbl">الباص</label><select class="inp" name="busId">${t.buses.map(x=>`<option value="${x.id}" ${x.id===s.busId?"selected":""}>${esc(x.plate)}</option>`).join("")}</select></div>
+    <div><label class="lbl">المدرسة</label><select class="inp" name="schoolId">${activeOnly(t.schools).map(x=>`<option value="${x.id}" ${x.id===s.schoolId?"selected":""}>${esc(x.name)}</option>`).join("")}</select></div>
+    <div><label class="lbl">الباص</label><select class="inp" name="busId">${activeOnly(t.buses).map(x=>`<option value="${x.id}" ${x.id===s.busId?"selected":""}>${esc(x.plate)}</option>`).join("")}</select></div>
     ${field("اسم ولي الأمر","parentName",s.parentName)}
     ${field("جوال ولي الأمر","parentPhone",s.parentPhone)}
     ${field("بريد ولي الأمر (لحساب الدخول)","parentEmail",s.parentEmail,"email")}
@@ -1041,8 +1190,8 @@ function editStudent(id){
 }
 function saveStudent(e,id){ e.preventDefault(); const f=new FormData(e.target), t=tenant();
   const m=today().slice(0,7);
-  const netPaid=id ? t.payments.filter(p=>p.studentId===id&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
-                   - t.payments.filter(p=>p.studentId===id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0) : 0;
+  const netPaid=id ? activePayments(t).filter(p=>p.studentId===id&&p.month===m&&p.type==="سداد").reduce((a,p)=>a+p.amount,0)
+                   - activePayments(t).filter(p=>p.studentId===id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0) : 0;
   if(f.get("exempt") && netPaid>0){ alert("منع: لا يمكن إعفاء شهر مدفوع قبل استرداد قيمته من المالية."); return; }
   const data={name:f.get("name"),schoolId:f.get("schoolId"),busId:f.get("busId"),
     parentName:f.get("parentName"),parentPhone:f.get("parentPhone"),parentEmail:f.get("parentEmail"),
@@ -1087,9 +1236,9 @@ async function applyUser(user){
     if(profile.tenantId && state.tenants.some(t=>t.id===profile.tenantId)) currentTenantId=profile.tenantId;
     currentUser={name:profile.name||user.displayName||email,email,role,tenantId:profile.tenantId||""};
   } else {
-    const tAdmin=state.tenants.find(t=>(t.contactEmail||"").toLowerCase()===email);
-    const tDriver=state.tenants.find(t=>t.drivers.some(d=>(d.email||"").toLowerCase()===email));
-    const tParent=state.tenants.find(t=>t.students.some(s=>(s.parentEmail||"").toLowerCase()===email));
+    const tAdmin=activeOnly(state.tenants).find(t=>(t.contactEmail||"").toLowerCase()===email);
+    const tDriver=activeOnly(state.tenants).find(t=>activeOnly(t.drivers).some(d=>(d.email||"").toLowerCase()===email));
+    const tParent=activeOnly(state.tenants).find(t=>activeOnly(t.students).some(s=>(s.parentEmail||"").toLowerCase()===email));
     if(tAdmin){ currentTenantId=tAdmin.id; role="tenant"; currentUser={name:tAdmin.name,email,role,tenantId:tAdmin.id}; }
     else if(tDriver){ currentTenantId=tDriver.id; role="driver";
       currentUser={name:tDriver.drivers.find(d=>(d.email||"").toLowerCase()===email).name,email,role,tenantId:tDriver.id}; }
