@@ -32,14 +32,15 @@
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <span id="modeBadge" class="text-xs bg-amber-500/15 text-amber-300 border border-amber-500/40 rounded-full px-3 py-1.5">وضع تجريبي محلي</span>
-      <select id="roleSelect" class="inp !w-auto" onchange="switchRole(this.value)" aria-label="تبديل الدور التجريبي">
+      <span id="welcome" class="hidden font-bold text-emerald-300 text-sm"></span>
+      <select id="roleSelect" class="inp !w-auto" onchange="switchRole(this.value)" aria-label="تبديل الدور التجريبي" title="للوضع التجريبي فقط">
         <option value="visitor">زائر</option>
         <option value="owner">مالك المنصة</option>
         <option value="tenant">مدير مشترك</option>
         <option value="driver">سائق</option>
         <option value="parent">ولي أمر</option>
       </select>
-      <button class="btn" onclick="showLogin()">تسجيل الدخول</button>
+      <button id="authBtn" class="btn" onclick="showLogin()">تسجيل الدخول</button>
     </div>
   </div>
 </header>
@@ -129,8 +130,8 @@ function studentMonthDue(tenant, student, monthKey){
 /* ---------- الحالة والبيانات الافتراضية ---------- */
 const LS_KEY = "smartBusStateV1";
 function demoTenant(id, name, type, planId, status, endsAt){
-  return { id, name, type, planId, status, endsAt, contactEmail:"", contactPhone:"",
-    schools:[], buses:[], drivers:[], students:[], holidays:[], payments:[], notes:[], attendance:{},
+  return { id, name, type, planId, status, endsAt, startsAt:"", contactEmail:"", contactPhone:"",
+    schools:[], buses:[], drivers:[], students:[], holidays:[], payments:[], notes:[], attendance:{}, adsOwn:[],
     discounts:{ general:{month:"",pct:0}, earlyBirdPct:10, fullTermPct:15 } };
 }
 function seedState(){
@@ -153,9 +154,9 @@ function seedState(){
   const t2 = demoTenant("t2","مؤسسة الأجيال التعليمية","مؤسسة","plan_basic","تجريبي","2027-01-15");
   return {
     plans:[
-      {id:"plan_basic",name:"الأساسية",price:199,period:"شهري",maxSchools:1,maxBuses:3,maxStudents:90,maxDrivers:3},
-      {id:"plan_pro",name:"الاحترافية",price:499,period:"شهري",maxSchools:5,maxBuses:15,maxStudents:600,maxDrivers:15},
-      {id:"plan_individual",name:"الأفراد",price:79,period:"شهري",maxSchools:1,maxBuses:1,maxStudents:30,maxDrivers:1}
+      {id:"plan_basic",name:"الأساسية",price:199,period:"سنة دراسية",maxSchools:1,maxBuses:3,maxStudents:90,maxDrivers:3},
+      {id:"plan_pro",name:"الاحترافية",price:499,period:"سنة دراسية",maxSchools:5,maxBuses:15,maxStudents:600,maxDrivers:15},
+      {id:"plan_individual",name:"الأفراد",price:79,period:"سنة دراسية",maxSchools:1,maxBuses:1,maxStudents:30,maxDrivers:1}
     ],
     tenants:[t1,t2],
     ads:[{id:"ad1",advertiser:"مكتبة المعرفة",text:"خصم العودة للمدارس حتى 30٪",imageUrl:"",linkUrl:"https://example.com",startsAt:today(),endsAt:"2027-12-31",price:500,paid:true,active:true}],
@@ -163,13 +164,27 @@ function seedState(){
       {id:"sub1",tenantId:"t1",planId:"plan_pro",amount:499,status:"مدفوع",startsAt:today(),endsAt:"2027-06-30"},
       {id:"sub2",tenantId:"t2",planId:"plan_basic",amount:0,status:"تجريبي",startsAt:today(),endsAt:"2027-01-15"}
     ],
+    settings:{ schoolYearStart:"2026-08-23", schoolYearEnd:"2027-06-30", extraAdFee:100 },
     lastBackupAt:null
   };
 }
 let state;
 try { state = JSON.parse(localStorage.getItem(LS_KEY)) || seedState(); }
 catch(e){ state = seedState(); }
+state.settings = Object.assign({schoolYearStart:"2026-08-23",schoolYearEnd:"2027-06-30",extraAdFee:100}, state.settings||{});
+state.plans.forEach(pl=>pl.period="سنة دراسية");
+state.tenants.forEach(t=>{ t.adsOwn=t.adsOwn||[]; t.startsAt=t.startsAt||state.settings.schoolYearStart; });
 let role = "visitor";
+let currentUser = null; // {name,email,role,tenantId} — الصفة من الحساب والاشتراك لا من اختيار الداخل
+const demoMode = !firebaseReady;
+function schoolYear(){ return state.settings; }
+function daysLeft(dateStr){ return Math.ceil((new Date(dateStr+"T00:00:00")-new Date(today()+"T00:00:00"))/864e5); }
+function expiryAlert(t){
+  const d=daysLeft(t.endsAt);
+  if(d<0) return `<div class="card text-rose-300">⛔ انتهى اشتراك السنة الدراسية في ${esc(t.endsAt)}؛ جدّد من مالك المنصة لاستئناف التعديل، وبياناتك محفوظة.</div>`;
+  if(d<=30) return `<div class="card text-amber-300">⚠ اشتراكك للسنة الدراسية ينتهي في ${esc(t.endsAt)} (بعد ${d} يوم)؛ جدّد مبكراً.</div>`;
+  return "";
+}
 let currentTenantId = state.tenants[0] ? state.tenants[0].id : null;
 let tenantTab = "dashboard";
 function save(){ localStorage.setItem(LS_KEY, JSON.stringify(state)); }
@@ -312,15 +327,17 @@ function viewVisitor(){
   return `<section class="text-center py-6">
     <h2 class="text-3xl md:text-4xl font-black text-white">نقل مدرسي آمن ومنظم، من نقطة الانطلاق إلى باب المدرسة</h2>
     <p class="text-slate-300 mt-3 max-w-2xl mx-auto">اشترك كشركة نقل أو مؤسسة تعليمية أو فرد، وأدر مدارسك وباصاتك وسائقيك وطلابك وماليتك من منصة واحدة، مع بوابة لأولياء الأمور وتتبع لحظي للباص.</p>
+    <p class="text-cyan-300 font-bold mt-3">الخطة سنوية دراسية: من ${esc(schoolYear().schoolYearStart)} إلى ${esc(schoolYear().schoolYearEnd)}</p>
     <div class="flex flex-wrap justify-center gap-2 mt-5">
-      <button class="btn" onclick="switchRole('tenant')">جرّب لوحة المشترك</button>
-      <button class="btn2" onclick="switchRole('parent')">جرّب بوابة ولي الأمر</button>
+      ${demoMode?`<button class="btn" onclick="switchRole('tenant')">جرّب لوحة المشترك (تجريبي)</button>
+      <button class="btn2" onclick="switchRole('parent')">جرّب بوابة ولي الأمر (تجريبي)</button>`
+      :`<button class="btn" onclick="showLogin()">تسجيل الدخول</button>`}
     </div></section>
   <section class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
     ${feats.map(f=>`<div class="card"><div class="text-3xl mb-2">${f[0]}</div><h3 class="font-black text-white">${f[1]}</h3><p class="text-sm text-slate-400 mt-1">${f[2]}</p></div>`).join("")}
   </section>
   <section class="card">
-    <h3 class="font-black text-white text-lg mb-3">خطط الاشتراك</h3>
+    <h3 class="font-black text-white text-lg mb-3">خطط الاشتراك للسنة الدراسية ${esc(schoolYear().schoolYearStart)} ← ${esc(schoolYear().schoolYearEnd)}</h3>
     <div class="grid md:grid-cols-3 gap-3">
     ${state.plans.map(p=>`<div class="bg-slate-900/60 border border-slate-700 rounded-xl p-4 text-center">
       <div class="font-black text-white">${esc(p.name)}</div>
@@ -348,23 +365,37 @@ function requestSubscribe(planId){
 function submitSubscribe(e,planId){
   e.preventDefault();
   const f=new FormData(e.target);
-  const t=demoTenant(uid("t"),f.get("name"),f.get("type"),planId,"تجريبي",new Date(Date.now()+14*864e5).toISOString().slice(0,10));
+  const t=demoTenant(uid("t"),f.get("name"),f.get("type"),planId,"تجريبي",schoolYear().schoolYearEnd);
+  t.startsAt=schoolYear().schoolYearStart;
   t.contactEmail=f.get("email"); t.contactPhone=f.get("phone");
   state.tenants.push(t);
-  state.subscriptions.push({id:uid("sub"),tenantId:t.id,planId,amount:0,status:"تجريبي",startsAt:today(),endsAt:t.endsAt});
-  currentTenantId=t.id; save(); closeModal(); switchRole("tenant");
-  alert("أُنشئ اشتراكك التجريبي 14 يوماً. مرحباً بك في حافلتي الذكية.");
+  state.subscriptions.push({id:uid("sub"),tenantId:t.id,planId,amount:0,status:"تجريبي",startsAt:t.startsAt,endsAt:t.endsAt});
+  currentTenantId=t.id; save(); closeModal();
+  if(demoMode) switchRole("tenant");
+  alert("أُنشئ طلب اشتراكك للسنة الدراسية حتى "+t.endsAt+". يفعّله مالك المنصة بعد التحصيل، ثم تدخل بحسابك فتتحدد صفتك من اشتراكك.");
 }
 
 /* ---------- لوحة مالك المنصة ---------- */
 function viewOwner(){
   const revenue=state.subscriptions.filter(s=>s.status==="مدفوع").reduce((a,s)=>a+(parseFloat(s.amount)||0),0);
-  const adRevenue=state.ads.filter(a=>a.paid).reduce((a,x)=>a+(parseFloat(x.price)||0),0);
+  const tenantAds=state.tenants.flatMap(t=>(t.adsOwn||[]).map(a=>({...a,tenantId:t.id,tenantName:t.name})));
+  const adRevenue=state.ads.filter(a=>a.paid).reduce((a,x)=>a+(parseFloat(x.price)||0),0)
+    + tenantAds.filter(a=>a.paid).reduce((a,x)=>a+(parseFloat(x.price)||0),0);
   const stat=(l,v)=>`<div class="card text-center"><div class="text-xs text-slate-400">${l}</div><div class="text-2xl font-black text-white mt-1">${v}</div></div>`;
   return `<h2 class="text-2xl font-black text-white">لوحة مالك المنصة</h2>
   <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
     ${stat("المشتركون",state.tenants.length)}${stat("إيراد الاشتراكات المدفوعة",money(revenue)+" ر.س")}
     ${stat("إيراد الإعلانات",money(adRevenue)+" ر.س")}${stat("إعلانات نشطة",state.ads.filter(a=>a.active).length)}
+  </div>
+  <div class="card">
+    <h3 class="font-black text-white mb-3">إعدادات المنصة والسنة الدراسية</h3>
+    <form onsubmit="saveSettings(event)" class="grid sm:grid-cols-3 gap-3 items-end">
+      ${field("بداية السنة الدراسية","schoolYearStart",schoolYear().schoolYearStart,"date","required")}
+      ${field("نهاية السنة الدراسية","schoolYearEnd",schoolYear().schoolYearEnd,"date","required")}
+      ${field("رسم إعلان المشترك الإضافي (ر.س)","extraAdFee",schoolYear().extraAdFee,"number","min=0")}
+      <button class="btn">حفظ الإعدادات</button>
+      <p class="text-xs text-slate-500 sm:col-span-2">الخطط سنوية دراسية واشتراك المشترك مرتبط بهذه السنة. لكل مشترك إعلان واحد مجاناً في بنره الخاص، وما زاد برسوم إضافية أعلاه ولا يُفعَّل قبل تسجيل سداده.</p>
+    </form>
   </div>
   <div class="card">
     <div class="flex flex-wrap justify-between gap-2 mb-3"><h3 class="font-black text-white">المشتركون</h3>
@@ -409,9 +440,24 @@ function viewOwner(){
       <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editAd('${a.id}')">تعديل</button>
       <button class="btnDanger text-xs" onclick="deleteWithBackup('ad','${a.id}')">حذف</button></span></div>`).join("")||'<p class="text-slate-500 text-sm">لا إعلانات؛ يظهر بنر «أعلن هنا» الافتراضي.</p>'}</div>
   </div>
+  <div class="card">
+    <h3 class="font-black text-white mb-3">📣 إعلانات المشتركين الخاصة (الأول مجاناً، والإضافي مدفوع)</h3>
+    <div class="space-y-2">${tenantAds.map(a=>`<div class="flex flex-wrap justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+      <span class="font-bold text-white">${esc(a.tenantName)}</span><span class="text-slate-300">${esc(a.text)}</span>
+      <span>${a.free?"مجاني":money(a.price)+" ر.س · "+(a.paid?"مدفوع":"غير مدفوع")} · ${a.active?"مفعّل":"موقوف"}</span>
+      ${!a.free&&!a.paid?`<button class="btn !py-1 text-xs" onclick="markTenantAdPaid('${a.tenantId}','${a.id}')">تسجيل السداد وتفعيل</button>`:""}
+    </div>`).join("")||'<p class="text-slate-500 text-sm">لا إعلانات مشتركين بعد.</p>'}</div>
+  </div>
   ${backupPanel("all")}`;
 }
-function openTenant(id){ currentTenantId=id; switchRole("tenant"); }
+function openTenant(id){ currentTenantId=id; role="tenant"; render(); }
+function saveSettings(e){ e.preventDefault(); const f=new FormData(e.target);
+  state.settings={schoolYearStart:f.get("schoolYearStart"),schoolYearEnd:f.get("schoolYearEnd"),
+    extraAdFee:parseFloat(f.get("extraAdFee"))||0};
+  save(); render(); alert("حُفظت إعدادات السنة الدراسية ورسم الإعلان الإضافي."); }
+function markTenantAdPaid(tenantId,adId){
+  const t=state.tenants.find(x=>x.id===tenantId), a=t&&(t.adsOwn||[]).find(x=>x.id===adId);
+  if(a){ a.paid=true; a.active=true; save(); render(); } }
 function setSubStatus(id,v){ const s=state.subscriptions.find(x=>x.id===id); s.status=v;
   const t=state.tenants.find(x=>x.id===s.tenantId); if(t) t.status=v==="مدفوع"?"نشط":v;
   save(); render(); }
@@ -425,7 +471,7 @@ function limitCheck(t,kind){
 function viewTenant(){
   const t=tenant(); if(!t) return '<div class="card">لا مشتركين بعد.</div>';
   const tabs=[["dashboard","لوحة المؤشرات"],["schools","المدارس"],["buses","الباصات والسائقون"],["students","الطلاب"],
-    ["route","المسار والخريطة"],["finance","المالية والخصومات"],["holidays","الإجازات"],["notes","ملاحظات أولياء الأمور"],["backup","النسخ الاحتياطي"]];
+    ["route","المسار والخريطة"],["finance","المالية والخصومات"],["ads","إعلاناتي"],["holidays","الإجازات"],["notes","ملاحظات أولياء الأمور"],["backup","النسخ الاحتياطي"]];
   let body="";
   if(tenantTab==="dashboard"){
     const m=today().slice(0,7);
@@ -479,16 +525,79 @@ function viewTenant(){
       <p class="text-slate-300 mt-1">${esc(n.text)}</p>
       ${n.read?"":`<button class="btn2 !py-1 text-xs mt-1" onclick="markNoteRead('${n.id}')">تعليم كمقروءة</button>`}
     </div>`).join("")||'<p class="text-slate-500">لا ملاحظات.</p>'}</div>`;
+  if(tenantTab==="ads") body=tenantAdsPanel(t);
   if(tenantTab==="backup") body=backupPanel("tenant",t.id);
   return `<div class="flex flex-wrap items-center justify-between gap-2">
     <h2 class="text-2xl font-black text-white">${esc(t.name)}</h2>
     <select class="inp !w-auto" onchange="currentTenantId=this.value;render()">
       ${state.tenants.map(x=>`<option value="${x.id}" ${x.id===t.id?"selected":""}>${esc(x.name)}</option>`).join("")}
     </select></div>
+  ${expiryAlert(t)}
+  ${tenantBanner(t)}
   <nav class="flex gap-2 overflow-x-auto pb-1">${tabs.map(x=>`<button class="tab ${tenantTab===x[0]?"active":""}" onclick="tenantTab='${x[0]}';render()">${x[1]}</button>`).join("")}</nav>
   ${body}`;
 }
 function markNoteRead(id){ const n=tenant().notes.find(x=>x.id===id); if(n)n.read=true; save(); render(); }
+
+/* ---------- إعلانات المشترك الخاصة ---------- */
+function tenantActiveAd(t){
+  const d=today();
+  return (t.adsOwn||[]).find(a=>a.active && (a.free||a.paid) && a.startsAt<=d && a.endsAt>=d);
+}
+function tenantBanner(t){
+  const a=tenantActiveAd(t);
+  if(!a) return "";
+  return `<section class="adBanner w-full rounded-2xl overflow-hidden border border-cyan-700 bg-gradient-to-l from-cyan-800 via-sky-800 to-indigo-800 flex items-center justify-center text-center relative">
+    ${a.imageUrl?`<a href="${esc(a.linkUrl||"#")}" target="_blank" rel="noopener" class="w-full h-full block"><img src="${esc(a.imageUrl)}" alt="${esc(a.advertiser)}" class="w-full h-full object-cover"></a>`
+    :`<a href="${esc(a.linkUrl||"#")}" target="_blank" rel="noopener" class="p-4"><div class="text-2xl font-black text-white">${esc(a.text)}</div>
+      <div class="text-cyan-100 mt-1 font-bold">${esc(a.advertiser)} · ${esc(t.name)}</div></a>`}
+    <span class="absolute top-2 left-2 text-[10px] bg-black/50 text-white rounded px-2 py-0.5">إعلان المشترك</span></section>`;
+}
+function tenantAdsPanel(t){
+  const fee=schoolYear().extraAdFee;
+  return `<div class="card">
+    <div class="flex flex-wrap justify-between gap-2 mb-3"><h3 class="font-black text-white">📣 إعلاناتي في بنري الخاص</h3>
+    <button class="btn" onclick="editTenantAd()">+ إعلان</button></div>
+    <p class="text-xs text-slate-400 mb-3">إعلانك الأول مجاناً، وكل إعلان إضافي برسوم ${money(fee)} ر.س يحددها مالك المنصة، ولا يُفعَّل المدفوع قبل تسجيل سداده لدى المالك. هذه الإعلانات تظهر في واجهتك وبوابات سائقيك وأولياء أمورك، وتختلف عن إعلانات مالك المنصة في البنر الرئيسي.</p>
+    <div class="space-y-2">${(t.adsOwn||[]).map(a=>`<div class="flex flex-wrap justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+      <span class="font-bold text-white">${esc(a.advertiser)}</span><span class="text-slate-300">${esc(a.text)}</span>
+      <span>${esc(a.startsAt)} ← ${esc(a.endsAt)}</span>
+      <span>${a.free?"مجاني":money(a.price)+" ر.س · "+(a.paid?"مدفوع":"بانتظار السداد")} · ${a.active&&(a.free||a.paid)?"مفعّل":"موقوف"}</span>
+      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editTenantAd('${a.id}')">تعديل</button>
+      <button class="btnDanger text-xs" onclick="deleteTenantAd('${a.id}')">حذف</button></span></div>`).join("")
+      ||'<p class="text-slate-500 text-sm">لا إعلانات بعد؛ أول إعلان تضيفه مجاني.</p>'}</div></div>`;
+}
+function editTenantAd(id){
+  const t=tenant(), a=(t.adsOwn||[]).find(x=>x.id===id);
+  const isFree=a?a.free:(t.adsOwn||[]).length===0;
+  const v=a||{advertiser:t.name,text:"",imageUrl:"",linkUrl:"",startsAt:today(),endsAt:schoolYear().schoolYearEnd,active:true};
+  openModal(id?"تعديل إعلاني":"إعلان جديد في بنري",`<form onsubmit="saveTenantAd(event,'${id||""}')" class="space-y-3">
+    <p class="text-sm ${isFree?"text-emerald-300":"text-amber-300"}">${isFree?"هذا إعلانك المجاني.":`إعلان إضافي برسوم ${money(schoolYear().extraAdFee)} ر.س، يُفعَّل بعد تسجيل سداده لدى مالك المنصة.`}</p>
+    ${field("المعلن","advertiser",v.advertiser,"text","required")}
+    ${field("نص الإعلان","text",v.text)}
+    ${field("رابط صورة البنر (اختياري)","imageUrl",v.imageUrl,"url")}
+    ${field("رابط الوجهة","linkUrl",v.linkUrl,"url")}
+    <div class="grid grid-cols-2 gap-3">${field("يبدأ","startsAt",v.startsAt,"date")}${field("ينتهي","endsAt",v.endsAt,"date")}</div>
+    <label class="flex gap-2 items-center text-sm"><input type="checkbox" name="active" ${v.active?"checked":""}> مفعّل في بنري</label>
+    <button class="btn w-full">حفظ</button></form>`);
+}
+function saveTenantAd(e,id){ e.preventDefault(); const f=new FormData(e.target), t=tenant();
+  t.adsOwn=t.adsOwn||[];
+  const existing=t.adsOwn.find(x=>x.id===id);
+  const free=existing?existing.free:t.adsOwn.length===0;
+  const paid=free?true:(existing?existing.paid:false);
+  const data={advertiser:f.get("advertiser"),text:f.get("text"),imageUrl:f.get("imageUrl"),linkUrl:f.get("linkUrl"),
+    startsAt:f.get("startsAt"),endsAt:f.get("endsAt"),free,paid,
+    price:free?0:schoolYear().extraAdFee,active:!!f.get("active") && (free||paid)};
+  if(existing) Object.assign(existing,data);
+  else t.adsOwn.push(Object.assign({id:uid("tad")},data));
+  save(); closeModal(); render();
+  if(!free&&!paid) alert("حُفظ الإعلان موقوفاً؛ يُفعَّل بعد سداد رسومه الإضافية وتسجيلها لدى مالك المنصة.");
+}
+function deleteTenantAd(id){
+  if(!confirm("حذف هذا الإعلان من بنرك؟")) return;
+  const t=tenant(); t.adsOwn=(t.adsOwn||[]).filter(a=>a.id!==id); save(); render();
+}
 
 /* ---------- المالية ---------- */
 function financePanel(t){
@@ -619,6 +728,7 @@ function viewDriver(){
   const day=today(), att=t.attendance[day]||{};
   const students=bus?t.students.filter(s=>s.busId===bus.id):[];
   return `<h2 class="text-2xl font-black text-white">مرحباً ${esc(driver.name)} 🚌</h2>
+  ${tenantBanner(t)}
   ${isHoliday(day,t.holidays)?'<div class="card text-amber-300">اليوم عطلة؛ لا رحلات.</div>':""}
   <div class="card">
     <h3 class="font-black text-white mb-2">تتبع موقع الباص</h3>
@@ -675,6 +785,7 @@ function viewParent(){
   const kids=t.students.filter(s=>s.parentPhone===phone);
   const m=today().slice(0,7), day=today(), att=t.attendance[day]||{};
   return `<h2 class="text-2xl font-black text-white">بوابة ولي الأمر</h2>
+  ${tenantBanner(t)}
   <div class="card">
     <label class="lbl">رقم جوالك المسجل (تجريبياً: 0551112233)</label>
     <div class="flex gap-2"><input id="parentPhone" class="inp" dir="ltr" value="${esc(phone)}">
@@ -726,28 +837,29 @@ const field=(label,name,value,type,extra)=>{
       onclick="const i=this.parentElement.querySelector('input'); i.type=i.type==='password'?'text':'password'; this.textContent=i.type==='password'?'👁':'🙈';">👁</button></div></div>`;
 };
 function editTenant(id){
-  const t=state.tenants.find(x=>x.id===id)||{name:"",type:"شركة",planId:state.plans[0].id,status:"تجريبي",endsAt:today(),contactEmail:"",contactPhone:""};
+  const t=state.tenants.find(x=>x.id===id)||{name:"",type:"شركة",planId:state.plans[0].id,status:"تجريبي",startsAt:schoolYear().schoolYearStart,endsAt:schoolYear().schoolYearEnd,contactEmail:"",contactPhone:""};
   openModal(id?"تعديل مشترك":"مشترك جديد",`<form onsubmit="saveTenant(event,'${id||""}')" class="space-y-3">
     ${field("الاسم","name",t.name,"text","required")}
     <div><label class="lbl">النوع</label><select class="inp" name="type">${["شركة","مؤسسة","فرد"].map(x=>`<option ${x===t.type?"selected":""}>${x}</option>`).join("")}</select></div>
     <div><label class="lbl">الخطة</label><select class="inp" name="planId">${state.plans.map(p=>`<option value="${p.id}" ${p.id===t.planId?"selected":""}>${esc(p.name)}</option>`).join("")}</select></div>
     <div><label class="lbl">الحالة</label><select class="inp" name="status">${["تجريبي","نشط","متأخر","منتهٍ"].map(x=>`<option ${x===t.status?"selected":""}>${x}</option>`).join("")}</select></div>
-    ${field("ينتهي الاشتراك","endsAt",t.endsAt,"date")}
+    <div class="grid grid-cols-2 gap-3">${field("بداية اشتراك السنة الدراسية","startsAt",t.startsAt||schoolYear().schoolYearStart,"date")}
+    ${field("نهاية اشتراك السنة الدراسية","endsAt",t.endsAt,"date")}</div>
     ${field("بريد التواصل","contactEmail",t.contactEmail,"email")}
     ${field("جوال التواصل","contactPhone",t.contactPhone)}
     <button class="btn w-full">حفظ</button></form>`);
 }
 function saveTenant(e,id){ e.preventDefault(); const f=new FormData(e.target);
   const data={name:f.get("name"),type:f.get("type"),planId:f.get("planId"),status:f.get("status"),
-    endsAt:f.get("endsAt"),contactEmail:f.get("contactEmail"),contactPhone:f.get("contactPhone")};
+    startsAt:f.get("startsAt"),endsAt:f.get("endsAt"),contactEmail:f.get("contactEmail"),contactPhone:f.get("contactPhone")};
   if(id) Object.assign(state.tenants.find(t=>t.id===id),data);
   else { const t=Object.assign(demoTenant(uid("t"),"","","",""),data); state.tenants.push(t); currentTenantId=t.id; }
   save(); closeModal(); render(); }
 function editPlan(id){
-  const p=state.plans.find(x=>x.id===id)||{name:"",price:0,period:"شهري",maxSchools:1,maxBuses:1,maxStudents:30,maxDrivers:1};
+  const p=state.plans.find(x=>x.id===id)||{name:"",price:0,period:"سنة دراسية",maxSchools:1,maxBuses:1,maxStudents:30,maxDrivers:1};
   openModal(id?"تعديل خطة":"خطة جديدة",`<form onsubmit="savePlan(event,'${id||""}')" class="space-y-3">
-    ${field("اسم الخطة","name",p.name,"text","required")}${field("السعر (ر.س)","price",p.price,"number","min=0")}
-    ${field("الفترة","period",p.period)}
+    ${field("اسم الخطة","name",p.name,"text","required")}${field("السعر للسنة الدراسية (ر.س)","price",p.price,"number","min=0")}
+    <p class="text-xs text-slate-500">الفترة: سنة دراسية ${esc(schoolYear().schoolYearStart)} ← ${esc(schoolYear().schoolYearEnd)} (تُضبط من إعدادات المنصة).</p>
     <div class="grid grid-cols-2 gap-3">${field("حد المدارس","maxSchools",p.maxSchools,"number","min=0")}
     ${field("حد الباصات","maxBuses",p.maxBuses,"number","min=0")}
     ${field("حد الطلاب","maxStudents",p.maxStudents,"number","min=0")}
@@ -755,7 +867,7 @@ function editPlan(id){
     <button class="btn w-full">حفظ</button></form>`);
 }
 function savePlan(e,id){ e.preventDefault(); const f=new FormData(e.target);
-  const data={name:f.get("name"),price:parseFloat(f.get("price"))||0,period:f.get("period"),
+  const data={name:f.get("name"),price:parseFloat(f.get("price"))||0,period:"سنة دراسية",
     maxSchools:+f.get("maxSchools")||0,maxBuses:+f.get("maxBuses")||0,
     maxStudents:+f.get("maxStudents")||0,maxDrivers:+f.get("maxDrivers")||0};
   if(id) Object.assign(state.plans.find(p=>p.id===id),data);
@@ -880,26 +992,70 @@ function showLogin(){
     <button type="button" class="btn2 w-full" onclick="doReset()">نسيت كلمة المرور</button>
     <p id="loginMsg" class="text-sm text-rose-400"></p></form>`);
 }
+async function applyUser(user){
+  // الصفة تُحدد من الحساب والاشتراك، لا يختارها الداخل بنفسه
+  let profile=null;
+  try{ const snap=await db.collection("users").doc(user.uid).get(); if(snap.exists) profile=snap.data(); }catch(e){}
+  const email=(user.email||"").toLowerCase();
+  if(email===OWNER_EMAIL || (profile&&profile.role==="owner")){
+    currentUser={name:(profile&&profile.name)||"حسين يوسف الشهيب",email,role:"owner",tenantId:""}; role="owner";
+  } else if(profile && ["tenantAdmin","driver","parent"].includes(profile.role)){
+    role={tenantAdmin:"tenant",driver:"driver",parent:"parent"}[profile.role];
+    if(profile.tenantId && state.tenants.some(t=>t.id===profile.tenantId)) currentTenantId=profile.tenantId;
+    currentUser={name:profile.name||user.displayName||email,email,role,tenantId:profile.tenantId||""};
+  } else {
+    const tAdmin=state.tenants.find(t=>(t.contactEmail||"").toLowerCase()===email);
+    const tDriver=state.tenants.find(t=>t.drivers.some(d=>(d.email||"").toLowerCase()===email));
+    const tParent=state.tenants.find(t=>t.students.some(s=>(s.parentEmail||"").toLowerCase()===email));
+    if(tAdmin){ currentTenantId=tAdmin.id; role="tenant"; currentUser={name:tAdmin.name,email,role,tenantId:tAdmin.id}; }
+    else if(tDriver){ currentTenantId=tDriver.id; role="driver";
+      currentUser={name:tDriver.drivers.find(d=>(d.email||"").toLowerCase()===email).name,email,role,tenantId:tDriver.id}; }
+    else if(tParent){ currentTenantId=tParent.id; role="parent";
+      currentUser={name:tParent.students.find(s=>(s.parentEmail||"").toLowerCase()===email).parentName,email,role,tenantId:tParent.id}; }
+    else { currentUser={name:user.displayName||email,email,role:"visitor",tenantId:""}; role="visitor";
+      alert("حسابك غير مرتبط باشتراك أو دور بعد؛ تواصل مع مالك المنصة لتفعيل صفتك."); }
+  }
+  render();
+}
 async function doLogin(e){ e.preventDefault(); const f=new FormData(e.target);
   try{ const cred=await auth.signInWithEmailAndPassword(f.get("email"),f.get("password"));
-    closeModal();
-    role = cred.user.email===OWNER_EMAIL ? "owner" : "tenant";
-    document.getElementById("roleSelect").value=role; render();
+    closeModal(); await applyUser(cred.user);
   }catch(err){ document.getElementById("loginMsg").textContent="تعذر الدخول: تحقق من البريد وكلمة المرور."; } }
+async function doLogout(){
+  stopTracking();
+  if(auth) await auth.signOut();
+  currentUser=null; role="visitor"; render();
+}
 async function doReset(){
   const email=prompt("أدخل بريدك لإرسال رابط إعادة التعيين:");
   if(email) { try{ await auth.sendPasswordResetEmail(email); alert("أُرسل رابط إعادة التعيين إن كان البريد مسجلاً."); }
     catch(e){ alert("تعذر الإرسال."); } }
 }
-function switchRole(r){ role=r; document.getElementById("roleSelect").value=r; render(); }
+function switchRole(r){
+  if(currentUser || !demoMode){ alert("صفتك تُحدد من حسابك واشتراكك؛ تبديل الدور للوضع التجريبي فقط."); render(); return; }
+  role=r; render();
+}
 function render(){
   document.getElementById("year").textContent=new Date().getFullYear();
   document.getElementById("modeBadge").textContent=firebaseReady?"متصل بـ Firebase":"وضع تجريبي محلي";
+  const welcome=document.getElementById("welcome"), authBtn=document.getElementById("authBtn"),
+        roleSelect=document.getElementById("roleSelect");
+  roleSelect.classList.toggle("hidden", !!currentUser || !demoMode);
+  roleSelect.value=role;
+  if(currentUser){
+    welcome.textContent="مرحباً "+currentUser.name;
+    welcome.classList.remove("hidden");
+    authBtn.textContent="تسجيل الخروج"; authBtn.onclick=doLogout;
+  } else {
+    welcome.classList.add("hidden");
+    authBtn.textContent="تسجيل الدخول"; authBtn.onclick=showLogin;
+  }
   renderAd(); renderBackupReminder();
   const views={visitor:viewVisitor,owner:viewOwner,tenant:viewTenant,driver:viewDriver,parent:viewParent};
   document.getElementById("app").innerHTML=`<div class="space-y-5">${(views[role]||viewVisitor)()}</div>`;
   if(document.getElementById("map")) setTimeout(()=>drawMap(tenant()),50);
 }
+if(auth) auth.onAuthStateChanged(user=>{ if(user) applyUser(user); });
 save(); render();
 </script>
 </body>
