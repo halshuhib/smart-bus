@@ -8,46 +8,67 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
-  :root{--ink:#173f35;--teal:#0e7c66;--teal-dark:#0a5f4f;--amber:#f2a93b;--cream:#fff8ee;--sand:#fdf1dd;--muted:#5f7268;--line:#ead9bd}
-  body{font-family:'Segoe UI',system-ui,Tahoma,Arial,sans-serif;background:linear-gradient(180deg,#fff8ee 0,#fdf3e3 55%,#fffaf2 100%);color:var(--ink);line-height:1.7}
-  .card{background:#fff;border:1px solid var(--line);border-radius:1.4rem;padding:1.25rem;box-shadow:0 10px 30px rgba(23,63,53,.07)}
-  .btn{background:var(--teal);color:#fff;font-weight:800;padding:.65rem 1.2rem;border-radius:999px;box-shadow:0 6px 16px rgba(14,124,102,.25);transition:.2s}
+  :root,[data-theme="warm"]{color-scheme:light;--ink:#173f35;--ink2:#2c4a3f;--muted:#476155;--line:#d9c096;--card:#ffffff;--card2:#fff7e8;--input:#fffdf8;--teal:#0b6e58;--teal-dark:#084f40;--amber:#f2a93b;--accent-ink:#3d2703;--cream:#fff8ee;--sand:#fbeed3;--soft:#e0f1e8;--bg1:#fff8ee;--bg2:#fdf3e3;--bg3:#fffaf2;--header:rgba(255,248,238,.95);--warn-bg:#fef3c7;--warn-ink:#7c4a03;--warn-line:#d97706;--danger:#b91c1c;--danger-bg:#fee2e2;--ok:#046c4e;--info:#0e5f78;--archive:#9a3412;--shadow:rgba(23,63,53,.09)}
+  [data-theme="green"]{color-scheme:light;--ink:#123524;--ink2:#24473a;--muted:#3f5c4e;--line:#a9cbb4;--card:#ffffff;--card2:#eef7f1;--input:#fbfffc;--teal:#14713c;--teal-dark:#0e5529;--amber:#a3d635;--accent-ink:#1c3005;--cream:#f2fbf4;--sand:#e3f4da;--soft:#d7f0e0;--bg1:#f2fbf4;--bg2:#e6f5ea;--bg3:#f8fdf9;--header:rgba(242,251,244,.95);--warn-bg:#fef3c7;--warn-ink:#7c4a03;--warn-line:#d97706;--danger:#b91c1c;--danger-bg:#fee2e2;--ok:#046c4e;--info:#0e5f78;--archive:#9a3412;--shadow:rgba(18,53,36,.09)}
+  [data-theme="blue"]{color-scheme:light;--ink:#12263f;--ink2:#27405e;--muted:#3f546e;--line:#a9c3e2;--card:#ffffff;--card2:#eef5ff;--input:#fbfdff;--teal:#1d4ed8;--teal-dark:#1e3a8a;--amber:#38bdf8;--accent-ink:#082f49;--cream:#f0f7ff;--sand:#dcecfb;--soft:#dbeafe;--bg1:#f0f7ff;--bg2:#e2eefc;--bg3:#f8fbff;--header:rgba(240,247,255,.95);--warn-bg:#fef3c7;--warn-ink:#7c4a03;--warn-line:#d97706;--danger:#b91c1c;--danger-bg:#fee2e2;--ok:#046c4e;--info:#075985;--archive:#9a3412;--shadow:rgba(18,38,63,.09)}
+  [data-theme="purple"]{color-scheme:light;--ink:#2a1745;--ink2:#432c66;--muted:#55406f;--line:#c4aee6;--card:#ffffff;--card2:#f6f0ff;--input:#fdfbff;--teal:#6d28d9;--teal-dark:#4c1d95;--amber:#f0abfc;--accent-ink:#4a044e;--cream:#faf5ff;--sand:#efe3ff;--soft:#ede9fe;--bg1:#faf5ff;--bg2:#f0e6fc;--bg3:#fdfaff;--header:rgba(250,245,255,.95);--warn-bg:#fef3c7;--warn-ink:#7c4a03;--warn-line:#d97706;--danger:#b91c1c;--danger-bg:#fee2e2;--ok:#046c4e;--info:#6b21a8;--archive:#9a3412;--shadow:rgba(42,23,69,.10)}
+  [data-theme="dark"]{color-scheme:dark;--ink:#f4f6f8;--ink2:#dde4ec;--muted:#bfc9d6;--line:#46536a;--card:#1c2330;--card2:#242e40;--input:#131a26;--teal:#0b7a5e;--teal-dark:#0e9f7a;--amber:#fbbf24;--accent-ink:#451a03;--cream:#0e131c;--sand:#2b3040;--soft:#17362e;--bg1:#0e131c;--bg2:#121a28;--bg3:#0b0f16;--header:rgba(14,19,28,.95);--warn-bg:#3a2c07;--warn-ink:#fde68a;--warn-line:#b45309;--danger:#fca5a5;--danger-bg:#450a0a;--ok:#6ee7b7;--info:#7dd3fc;--archive:#c2410c;--shadow:rgba(0,0,0,.45)}
+  body{font-family:'Segoe UI',system-ui,Tahoma,Arial,sans-serif;background:linear-gradient(180deg,var(--bg1) 0,var(--bg2) 55%,var(--bg3) 100%);color:var(--ink);line-height:1.7}
+  .card{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:1.4rem;padding:1.25rem;box-shadow:0 10px 30px var(--shadow)}
+  .btn{background:var(--teal);color:#fff;font-weight:800;padding:.65rem 1.2rem;border-radius:999px;box-shadow:0 6px 16px var(--shadow);transition:.2s}
   .btn:hover{background:var(--teal-dark);transform:translateY(-1px)}
-  .btn2{background:#fff;color:var(--ink);border:1.5px solid var(--line);font-weight:800;padding:.6rem 1.1rem;border-radius:999px;transition:.2s}
+  .btn2{background:var(--card);color:var(--ink);border:1.5px solid var(--line);font-weight:800;padding:.6rem 1.1rem;border-radius:999px;transition:.2s}
   .btn2:hover{border-color:var(--amber);background:var(--sand)}
-  .btnArchive{background:#b45309;color:#fff;font-weight:700;padding:.45rem .9rem;border-radius:999px}.btnArchive:hover{background:#92400e}
-  .inp{width:100%;background:#fffdf8;border:1.5px solid var(--line);border-radius:.9rem;padding:.6rem .85rem;color:var(--ink)}
-  .inp:focus{outline:2px solid rgba(242,169,59,.55);border-color:var(--amber)}
+  .btnArchive{background:var(--archive);color:#fff;font-weight:700;padding:.45rem .9rem;border-radius:999px}.btnArchive:hover{filter:brightness(1.15)}
+  .btnDanger{background:#b91c1c;color:#fff;font-weight:800;padding:.65rem 1.2rem;border-radius:999px}.btnDanger:hover{background:#991b1b}
+  .inp{width:100%;background:var(--input);border:1.5px solid var(--line);border-radius:.9rem;padding:.6rem .85rem;color:var(--ink)}
+  .inp::placeholder{color:var(--muted);opacity:1}
+  .inp:focus{outline:2px solid var(--amber);border-color:var(--amber)}
   .lbl{font-size:.8rem;color:var(--muted);font-weight:700;display:block;margin-bottom:.3rem}
-  .tab{padding:.55rem 1rem;border-radius:999px;background:#fff;border:1.5px solid var(--line);font-weight:800;font-size:.85rem;white-space:nowrap;color:var(--ink)}
+  .tab{padding:.55rem 1rem;border-radius:999px;background:var(--card);border:1.5px solid var(--line);font-weight:800;font-size:.85rem;white-space:nowrap;color:var(--ink)}
   .tab.active{background:var(--teal);color:#fff;border-color:var(--teal)}
   #map{height:340px;border-radius:1.4rem;z-index:0;border:1px solid var(--line)}
   .adBanner{aspect-ratio:728/160;max-height:180px}
   @media(max-width:640px){.adBanner{aspect-ratio:320/110}}
-  /* تحويل ألوان الواجهات الداخلية للغة الدافئة الموحدة */
-  .text-white{color:var(--ink)!important}.text-slate-200,.text-slate-300{color:#33534a!important}
+  /* تباين مقروء: أصناف Tailwind الفاتحة الأصل تُحوَّل لألوان الثيم */
+  .text-white{color:var(--ink)!important}
+  .text-slate-200,.text-slate-300{color:var(--ink2)!important}
   .text-slate-400,.text-slate-500{color:var(--muted)!important}
   .border-slate-700,.border-slate-600{border-color:var(--line)!important}
-  .bg-slate-900\/60,.bg-slate-900{background:#fffdf8!important}
-  .bg-slate-700{background:var(--sand)!important}
-  .text-emerald-300,.text-emerald-400{color:var(--teal)!important}
-  .text-cyan-300{color:#0e7490!important}.text-amber-300{color:#b45309!important}
-  header.siteHeader{background:rgba(255,248,238,.92)!important;backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-  .hero{background:radial-gradient(600px 300px at 85% 0,rgba(242,169,59,.28),transparent 60%),radial-gradient(500px 280px at 10% 100%,rgba(14,124,102,.16),transparent 60%),linear-gradient(135deg,#fffdf8,#fdf1dd);border:1px solid var(--line);border-radius:2rem;padding:2.2rem 1.4rem;box-shadow:0 18px 40px rgba(23,63,53,.08)}
-  .liveBadge{display:inline-flex;align-items:center;gap:.4rem;background:#fee2e2;color:#b91c1c;font-weight:900;font-size:.75rem;border-radius:999px;padding:.25rem .8rem}
+  .bg-slate-900\/60,.bg-slate-900{background:var(--card2)!important;color:var(--ink)}
+  .bg-slate-700{background:var(--sand)!important;color:var(--ink)}
+  .text-emerald-300,.text-emerald-400{color:var(--ok)!important}
+  .text-cyan-300{color:var(--info)!important}
+  .text-amber-200,.text-amber-300,.text-amber-800{color:var(--warn-ink)!important}
+  .text-rose-300,.text-rose-400{color:var(--danger)!important}
+  .bg-amber-100,.bg-amber-500\/10{background:var(--warn-bg)!important;color:var(--warn-ink)}
+  .border-amber-300,.border-amber-500\/40,.border-amber-600\/60,.border-amber-700\/60{border-color:var(--warn-line)!important}
+  .bg-teal-50{background:var(--soft)!important}.text-teal-800{color:var(--ink)!important}.border-teal-200{border-color:var(--line)!important}
+  .bg-emerald-700{background:var(--teal)!important}
+  /* نص أبيض فقط فوق خلفيات داكنة فعلاً: البنرات والدعوة الأخيرة والصور الافتراضية */
+  #adBanner{background:linear-gradient(to left,#7c2d12,#c2410c 45%,#115e59)}
+  section.adBanner:not(#adBanner){background:linear-gradient(to left,#164e63,#075985 50%,#3730a3)}
+  .adBanner .text-white,.adBanner .text-emerald-100,.adBanner .text-cyan-100{color:#fff!important;text-shadow:0 1px 4px rgba(0,0,0,.55)}
+  .ctaFinal{background:linear-gradient(135deg,var(--teal),var(--teal-dark));border-radius:2rem;padding:2.2rem 1.4rem;color:#fff;box-shadow:0 18px 40px var(--shadow)}
+  .ctaFinal .text-white{color:#fff!important}
+  .bg-emerald-700.text-white{color:#fff!important}
+  header.siteHeader{background:var(--header)!important;backdrop-filter:blur(8px);border-bottom:1px solid var(--line);color:var(--ink)}
+  .hero{background:radial-gradient(600px 300px at 85% 0,var(--sand),transparent 60%),radial-gradient(500px 280px at 10% 100%,var(--soft),transparent 60%),linear-gradient(135deg,var(--card),var(--card2));border:1px solid var(--line);border-radius:2rem;padding:2.2rem 1.4rem;box-shadow:0 18px 40px var(--shadow);color:var(--ink)}
+  .liveBadge{display:inline-flex;align-items:center;gap:.4rem;background:var(--danger-bg);color:var(--danger);font-weight:900;font-size:.75rem;border-radius:999px;padding:.25rem .8rem}
   .liveDot{width:.55rem;height:.55rem;border-radius:50%;background:#dc2626;animation:pulse 1.4s infinite}
   @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,.45)}70%{box-shadow:0 0 0 8px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
   .timeline{position:relative;padding-inline-start:1.6rem}
   .timeline:before{content:"";position:absolute;inset-inline-start:.45rem;top:.6rem;bottom:.6rem;width:3px;border-radius:3px;background:linear-gradient(180deg,var(--amber),var(--teal))}
   .tStep{position:relative;padding:.45rem 0}
-  .tStep:before{content:"";position:absolute;inset-inline-start:-1.6rem;top:.85rem;width:.95rem;height:.95rem;border-radius:50%;background:#fff;border:3px solid var(--amber)}
+  .tStep:before{content:"";position:absolute;inset-inline-start:-1.6rem;top:.85rem;width:.95rem;height:.95rem;border-radius:50%;background:var(--card);border:3px solid var(--amber)}
   .tStep.done:before{background:var(--teal);border-color:var(--teal)}
-  .numBadge{display:inline-flex;align-items:center;justify-content:center;width:1.7rem;height:1.7rem;border-radius:50%;background:var(--amber);color:#fff;font-weight:900;font-size:.85rem;flex:none}
+  .numBadge{display:inline-flex;align-items:center;justify-content:center;width:1.7rem;height:1.7rem;border-radius:50%;background:var(--amber);color:var(--accent-ink);font-weight:900;font-size:.85rem;flex:none}
   .featIcon{width:3.2rem;height:3.2rem;border-radius:1.1rem;background:var(--sand);display:flex;align-items:center;justify-content:center;font-size:1.6rem}
-  .ctaFinal{background:linear-gradient(135deg,var(--teal),var(--teal-dark));border-radius:2rem;padding:2.2rem 1.4rem;color:#fff;box-shadow:0 18px 40px rgba(14,124,102,.3)}
-  .ctaFinal .text-white{color:#fff!important}
   table th{color:var(--muted)} table td,table th{padding:.55rem .4rem}
+  a{color:inherit}
+  :focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 </style>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("smartBusTheme")||"warm";}catch(e){document.documentElement.dataset.theme="warm";}</script>
 </head>
 <body>
 <header class="siteHeader sticky top-0 z-40">
@@ -60,6 +81,11 @@
     <div class="flex flex-wrap items-center gap-2">
       <span id="modeBadge" class="text-xs bg-amber-100 text-amber-800 border border-amber-300 rounded-full px-3 py-1.5 font-bold">وضع تجريبي محلي</span>
       <span id="welcome" class="hidden font-black text-teal-800 text-sm bg-teal-50 border border-teal-200 rounded-full px-3 py-1.5"></span>
+      <label class="flex items-center gap-1 text-sm font-bold" title="اختيار ثيم الألوان">🎨
+        <select id="themeSelect" class="inp !w-auto" onchange="setTheme(this.value)" aria-label="اختيار ثيم الألوان">
+          <option value="warm">دافئ</option><option value="green">أخضر</option><option value="blue">أزرق</option>
+          <option value="purple">بنفسجي</option><option value="dark">داكن</option>
+        </select></label>
       <select id="roleSelect" class="inp !w-auto" onchange="switchRole(this.value)" aria-label="تبديل الدور التجريبي" title="للوضع التجريبي فقط">
         <option value="visitor">زائر</option>
         <option value="owner">مالك المنصة</option>
@@ -230,7 +256,10 @@ function normalizeState(){
 normalizeState();
 let selectedAcademicYearId = state.settings.currentAcademicYearId;
 let role = "visitor";
-let currentUser = null; // {name,email,role,tenantId} — الصفة من الحساب والاشتراك لا من اختيار الداخل
+let currentUser = null;
+let demoSession = false; // جلسة حساب تجريبي: بياناتها منفصلة تماماً عن البيانات الحقيقية
+let realStateBackup = null;
+const LS_DEMO_KEY = "smartBusDemoStateV1"; // {name,email,role,tenantId} — الصفة من الحساب والاشتراك لا من اختيار الداخل
 const demoMode = !firebaseReady;
 function schoolYear(){ return state.settings; }
 function daysLeft(dateStr){ return Math.ceil((new Date(dateStr+"T00:00:00")-new Date(today()+"T00:00:00"))/864e5); }
@@ -242,7 +271,14 @@ function expiryAlert(t){
 }
 let currentTenantId = (activeOnly(state.tenants)[0]||{}).id || null;
 let tenantTab = "dashboard";
-function save(){ localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+function save(){ localStorage.setItem(demoSession?LS_DEMO_KEY:LS_KEY, JSON.stringify(state)); }
+function setTheme(name){
+  const valid=["warm","green","blue","purple","dark"];
+  if(!valid.includes(name)) name="warm";
+  document.documentElement.dataset.theme=name;
+  try{ localStorage.setItem("smartBusTheme",name); }catch(e){}
+  const sel=document.getElementById("themeSelect"); if(sel) sel.value=name;
+}
 function tenant(){ return state.tenants.find(t=>t.id===currentTenantId && isActive(t)) || activeOnly(state.tenants)[0]; }
 function planOf(t){ return state.plans.find(p=>p.id===t.planId) || {}; }
 
@@ -646,7 +682,7 @@ function viewVisitor(){
         <span class="liveBadge"><span class="liveDot"></span> تتبع مباشر لرحلة الطالب</span>
         <h2 class="text-3xl md:text-5xl font-black leading-snug mt-4">جولة ابنك من باب البيت<br>إلى باب المدرسة… <span style="color:var(--teal)">بأمان واطمئنان</span></h2>
         <p class="text-slate-300 mt-4 text-lg">منصة اشتراكات لإدارة النقل المدرسي للشركات والمؤسسات والأفراد: مدارس وباصات وسائقون وطلاب ومسارات ومالية، وبوابة أهل ترى كل خطوة.</p>
-        <p class="font-black mt-3" style="color:#b45309">الخطة سنوية دراسية: من ${esc(schoolYear().schoolYearStart)} إلى ${esc(schoolYear().schoolYearEnd)}</p>
+        <p class="font-black mt-3" style="color:var(--warn-ink)">الخطة سنوية دراسية: من ${esc(schoolYear().schoolYearStart)} إلى ${esc(schoolYear().schoolYearEnd)}</p>
         <div class="flex flex-wrap gap-3 mt-6">
           ${demoMode?`<button class="btn" onclick="switchRole('parent')">جرّب بوابة الأهل</button>
           <button class="btn2" onclick="switchRole('tenant')">جرّب لوحة المشترك</button>`
@@ -677,7 +713,7 @@ function viewVisitor(){
         <h4 class="font-black text-lg mb-2">🌅 جولة الصباح — ٥ إشعارات</h4>
         <ol>${steps(morning)}</ol>
       </div>
-      <div class="rounded-3xl p-5" style="background:#e6f4ef">
+      <div class="rounded-3xl p-5" style="background:var(--soft)">
         <h4 class="font-black text-lg mb-2">🌇 جولة المساء — ٤ إشعارات</h4>
         <ol>${steps(evening)}</ol>
       </div>
@@ -695,16 +731,16 @@ function viewVisitor(){
     <h3 class="font-black text-2xl text-center">منصة واحدة… ثلاث تجارب متكاملة</h3>
     <div class="grid md:grid-cols-3 gap-4 mt-6">
       <div class="rounded-3xl p-5 text-center" style="background:var(--sand)"><div class="text-4xl mb-2">👨‍👩‍👧</div><h4 class="font-black text-lg">الأهل</h4><p class="text-sm text-slate-400 mt-1">مشاهدة لحظية، إشعارات اطمئنان، طلبات غياب، وسداد الرسوم.</p></div>
-      <div class="rounded-3xl p-5 text-center" style="background:#e6f4ef"><div class="text-4xl mb-2">🧑‍✈️</div><h4 class="font-black text-lg">السائقون</h4><p class="text-sm text-slate-400 mt-1">مسار مرتب بأسرع طريق، تأكيد ركوب، وبث موقع أثناء الرحلة.</p></div>
-      <div class="rounded-3xl p-5 text-center" style="background:#fdf1dd"><div class="text-4xl mb-2">🏫</div><h4 class="font-black text-lg">المدارس والشركات</h4><p class="text-sm text-slate-400 mt-1">إدارة كاملة للطلاب والباصات والمالية والتقارير والسنوات المؤرشفة.</p></div>
+      <div class="rounded-3xl p-5 text-center" style="background:var(--soft)"><div class="text-4xl mb-2">🧑‍✈️</div><h4 class="font-black text-lg">السائقون</h4><p class="text-sm text-slate-400 mt-1">مسار مرتب بأسرع طريق، تأكيد ركوب، وبث موقع أثناء الرحلة.</p></div>
+      <div class="rounded-3xl p-5 text-center" style="background:var(--sand)"><div class="text-4xl mb-2">🏫</div><h4 class="font-black text-lg">المدارس والشركات</h4><p class="text-sm text-slate-400 mt-1">إدارة كاملة للطلاب والباصات والمالية والتقارير والسنوات المؤرشفة.</p></div>
     </div>
   </section>
 
   <section class="card" id="plans">
     <h3 class="font-black text-2xl text-center">خطط الاشتراك للسنة الدراسية</h3>
-    <p class="text-center font-bold mt-1" style="color:#b45309">${esc(schoolYear().schoolYearStart)} ← ${esc(schoolYear().schoolYearEnd)}</p>
+    <p class="text-center font-bold mt-1" style="color:var(--warn-ink)">${esc(schoolYear().schoolYearStart)} ← ${esc(schoolYear().schoolYearEnd)}</p>
     <div class="grid md:grid-cols-3 gap-4 mt-6">
-    ${activeOnly(state.plans).map(p=>`<div class="rounded-3xl border p-5 text-center" style="border-color:var(--line);background:#fffdf8">
+    ${activeOnly(state.plans).map(p=>`<div class="rounded-3xl border p-5 text-center" style="border-color:var(--line);background:var(--card2)">
       <div class="font-black text-lg">${esc(p.name)}</div>
       <div class="text-3xl font-black my-2" style="color:var(--teal)">${money(p.price)} <span class="text-sm">ر.س/${esc(p.period)}</span></div>
       <ul class="text-sm text-slate-300 space-y-1">
@@ -719,7 +755,7 @@ function viewVisitor(){
     <h3 class="font-black text-2xl md:text-3xl text-white">جاهز تطمئن على جولة طلابك كل يوم؟</h3>
     <p class="mt-2 opacity-90">اشترك كشركة نقل أو مؤسسة تعليمية أو فرد، وابدأ سنتك الدراسية منظمة وآمنة.</p>
     <div class="flex flex-wrap justify-center gap-3 mt-5">
-      <a class="btn" style="background:var(--amber);color:#173f35" href="#plans">اختر خطتك واشترك</a>
+      <a class="btn" style="background:var(--amber);color:var(--accent-ink)" href="#plans">اختر خطتك واشترك</a>
       ${demoMode?`<button class="btn2" onclick="switchRole('parent')">شاهد تجربة الأهل</button>`:`<button class="btn2" onclick="showLogin()">دخول المشتركين</button>`}
     </div>
   </section>`;
@@ -827,7 +863,12 @@ function viewOwner(){
     </div>`).join("")||'<p class="text-slate-500 text-sm">لا إعلانات مشتركين بعد.</p>'}</div>
   </div>
   ${ownerArchivedPanel()}
-  ${backupPanel("all")}`;
+  ${backupPanel("all")}
+  <div class="card" style="border-color:var(--warn-line)">
+    <h3 class="font-black text-white mb-2">🧹 تصفير البيانات</h3>
+    <p class="text-xs text-slate-400 mb-3">يصفّر بيانات المنصة المحلية/التجريبية على هذا الجهاز ويعيد البيانات الافتراضية، بعد نسخة احتياطية إجبارية وتأكيد مزدوج. لا يمس حسابك الحقيقي في Firebase ولا بياناته.</p>
+    <button class="btnDanger" onclick="resetDataStep1()">تصفير البيانات</button>
+  </div>`;
 }
 function openTenant(id){ currentTenantId=id; role="tenant"; render(); }
 function saveSettings(e){ e.preventDefault(); const f=new FormData(e.target);
@@ -1661,17 +1702,65 @@ function saveHoliday(e){ e.preventDefault(); const f=new FormData(e.target);
   save(); closeModal(); render(); }
 
 /* ---------- الدخول والعرض ---------- */
+const DEMO_USERS = {
+  owner:{label:"👑 مالك المنصة",name:"مالك المنصة (تجريبي)",email:"demo-owner@example.com",role:"owner",tenantId:""},
+  institution:{label:"🏫 مدير مؤسسة",name:"مدير مؤسسة الأجيال (تجريبي)",email:"demo-institution@example.com",role:"tenant",tenantId:"demo_inst"},
+  individual:{label:"🧑 فرد",name:"مشترك فرد (تجريبي)",email:"demo-individual@example.com",role:"tenant",tenantId:"demo_ind"},
+  driver:{label:"🧑‍✈️ سائق",name:"محمد السائق (تجريبي)",email:"demo-driver@example.com",role:"driver",tenantId:"t1"},
+  parent:{label:"👨‍👩‍👧 ولي أمر",name:"أبو سارة (تجريبي)",email:"demo-parent@example.com",role:"parent",tenantId:"t1"}
+};
+function seedDemoState(){
+  const st = seedState();
+  const inst = st.tenants.find(t=>t.id==="t2");
+  inst.id="demo_inst"; inst.name="مؤسسة الأجيال التعليمية (تجريبي)"; inst.type="مؤسسة";
+  inst.contactEmail=DEMO_USERS.institution.email;
+  inst.schools=[{id:"ds1",name:"مدرسة الأجيال الأهلية",lat:24.73,lng:46.69,monthlyFee:400}];
+  inst.buses=[{id:"db1",plate:"د هـ و 5678",capacity:25,depotLat:24.72,depotLng:46.68,schoolId:"ds1",driverId:"dd1",liveLat:null,liveLng:null,liveAt:null}];
+  inst.drivers=[{id:"dd1",name:"سالم السائق",phone:"0550000002",email:"demo-driver2@example.com",busId:"db1",photoUrl:"",status:"نشط"}];
+  inst.students=[{id:"dst1",name:"ليان الحربي",schoolId:"ds1",busId:"db1",parentName:"أم ليان",parentPhone:"0554445566",parentEmail:"",grade:"الثالث الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.725,homeLng:46.685,earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false}];
+  const ind = demoTenant("demo_ind","نقل أبو فهد الفردي (تجريبي)","فرد","plan_individual","نشط","2027-06-30");
+  ind.contactEmail=DEMO_USERS.individual.email; ind.startsAt="2026-08-23";
+  ind.schools=[{id:"is1",name:"مدرسة الحي الابتدائية",lat:24.70,lng:46.67,monthlyFee:300}];
+  ind.buses=[{id:"ib1",plate:"ز ح ط 9012",capacity:12,depotLat:24.695,depotLng:46.665,schoolId:"is1",driverId:"id1",liveLat:null,liveLng:null,liveAt:null}];
+  ind.drivers=[{id:"id1",name:"أبو فهد",phone:"0550000003",email:"demo-individual-driver@example.com",busId:"ib1",photoUrl:"",status:"نشط"}];
+  ind.students=[{id:"ist1",name:"فهد العنزي",schoolId:"is1",busId:"ib1",parentName:"أبو فهد",parentPhone:"0555556677",parentEmail:"",grade:"الأول الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.702,homeLng:46.672,earlyBird:true,fullTermPaid:false,permanentDiscountPct:0,exempt:false}];
+  st.tenants.push(ind);
+  st.subscriptions.push({id:"sub_demo_ind",tenantId:"demo_ind",planId:"plan_individual",amount:79,status:"مدفوع",startsAt:today(),endsAt:"2027-06-30"});
+  return st;
+}
+function demoLogin(kind){
+  const u=DEMO_USERS[kind]; if(!u || currentUser) return;
+  realStateBackup = state;
+  let demoState=null;
+  try{ demoState=JSON.parse(localStorage.getItem(LS_DEMO_KEY)); }catch(e){}
+  state = demoState && demoState.tenants ? demoState : seedDemoState();
+  normalizeState();
+  demoSession=true;
+  currentUser={name:u.name,email:u.email,role:u.role,tenantId:u.tenantId,demo:true};
+  role=u.role;
+  currentTenantId=u.tenantId || (activeOnly(state.tenants)[0]||{}).id || null;
+  selectedAcademicYearId=state.settings.currentAcademicYearId;
+  tenantTab="dashboard";
+  save(); closeModal(); render();
+}
+function demoUsersPanel(){
+  return `<div class="border-t pt-3 mt-1" style="border-color:var(--line)">
+    <p class="font-black text-sm mb-1">🧪 مستخدمون افتراضيون للتجربة</p>
+    <p class="text-xs text-slate-400 mb-3">دخول سريع ببيانات افتراضية للتجربة فقط، في مساحة منفصلة لا تؤثر في الحسابات أو البيانات الحقيقية.</p>
+    <div class="grid grid-cols-2 gap-2">
+      ${Object.keys(DEMO_USERS).map(k=>`<button type="button" class="btn2 !py-2 text-sm" onclick="demoLogin('${k}')">${DEMO_USERS[k].label}<span class="block text-[11px] font-normal text-slate-400" dir="ltr">${DEMO_USERS[k].email}</span></button>`).join("")}
+    </div></div>`;
+}
 function showLogin(){
-  if(!firebaseReady){
-    openModal("تسجيل الدخول",`<p class="text-sm text-slate-300">النظام في <b class="text-amber-300">وضع تجريبي محلي</b> لأن إعدادات Firebase لم تُربط بعد. بدّل الدور من القائمة أعلى الصفحة لتجربة الواجهات. بعد ربط SMART_BUS_FIREBASE_CONFIG يعمل الدخول بالبريد وكلمة المرور، ومالك المنصة ${esc(OWNER_EMAIL)}.</p>`);
-    return;
-  }
-  openModal("تسجيل الدخول",`<form onsubmit="doLogin(event)" class="space-y-3">
-    ${field("البريد الإلكتروني","email","","email","required")}
-    ${field("كلمة المرور","password","","password","required")}
-    <button class="btn w-full">دخول</button>
-    <button type="button" class="btn2 w-full" onclick="doReset()">نسيت كلمة المرور</button>
-    <p id="loginMsg" class="text-sm text-rose-400"></p></form>`);
+  const realPart = firebaseReady
+    ? `<form onsubmit="doLogin(event)" class="space-y-3">
+        ${field("البريد الإلكتروني","email","","email","required")}
+        ${field("كلمة المرور","password","","password","required")}
+        <button class="btn w-full">دخول</button>
+        <button type="button" class="btn2 w-full" onclick="doReset()">نسيت كلمة المرور</button>
+        <p id="loginMsg" class="text-sm text-rose-400"></p></form>`
+    : `<p class="text-sm text-slate-300">النظام في <b class="text-amber-300">وضع تجريبي محلي</b> لأن إعدادات Firebase لم تُربط بعد. جرّب الواجهات بالمستخدمين الافتراضيين أدناه.</p>`;
+  openModal("تسجيل الدخول",`<div class="space-y-4">${realPart}${demoUsersPanel()}</div>`);
 }
 async function applyUser(user){
   // الصفة تُحدد من الحساب والاشتراك، لا يختارها الداخل بنفسه
@@ -1702,10 +1791,58 @@ async function doLogin(e){ e.preventDefault(); const f=new FormData(e.target);
   try{ const cred=await auth.signInWithEmailAndPassword(f.get("email"),f.get("password"));
     closeModal(); await applyUser(cred.user);
   }catch(err){ document.getElementById("loginMsg").textContent="تعذر الدخول: تحقق من البريد وكلمة المرور."; } }
+function confirmLogout(){
+  openModal("تأكيد تسجيل الخروج",`<div class="space-y-4">
+    <p class="text-sm">هل تريد تسجيل الخروج${currentUser?" من حساب <b>"+esc(currentUser.name)+"</b>":""}؟</p>
+    <div class="flex gap-2">
+      <button class="btn2 flex-1" onclick="closeModal()">إلغاء والبقاء</button>
+      <button class="btnDanger flex-1" onclick="doLogout()">نعم، تسجيل الخروج</button>
+    </div></div>`);
+}
 async function doLogout(){
-  stopTracking();
-  if(auth) await auth.signOut();
+  closeModal(); stopTracking();
+  if(demoSession){
+    demoSession=false;
+    if(realStateBackup) state=realStateBackup;
+    realStateBackup=null;
+    normalizeState();
+    currentTenantId=(activeOnly(state.tenants)[0]||{}).id || null;
+    selectedAcademicYearId=state.settings.currentAcademicYearId;
+  } else if(auth) await auth.signOut();
   currentUser=null; role="visitor"; render();
+}
+/* ---------- تصفير البيانات (مالك المنصة) ---------- */
+function resetDataStep1(){
+  openModal("تصفير البيانات — تأكيد أول",`<div class="space-y-4">
+    <p class="text-sm">سيُصفَّر كل ما في بيانات المنصة <b>المحلية/التجريبية على هذا الجهاز</b> (مشتركون ومدارس وطلاب ومالية وإعلانات وسنوات مؤرشفة) وتعود البيانات الافتراضية.</p>
+    <p class="text-sm">لا يمس هذا حسابك الحقيقي في Firebase. وقبل التنفيذ ستُنزَّل نسخة احتياطية إجبارية كاملة يمكنك الاستعادة منها.</p>
+    <div class="flex gap-2">
+      <button class="btn2 flex-1" onclick="closeModal()">إلغاء</button>
+      <button class="btn flex-1" onclick="resetDataStep2()">تنزيل نسخة احتياطية والمتابعة</button>
+    </div></div>`);
+}
+function resetDataStep2(){
+  backupAll(); // نسخة احتياطية إجبارية قبل التصفير
+  openModal("تصفير البيانات — تأكيد أخير",`<div class="space-y-4">
+    <p class="text-sm">نُزّلت النسخة الاحتياطية. للتأكيد النهائي اكتب كلمة <b>تصفير</b> في الحقل:</p>
+    <input id="resetConfirmText" class="inp" placeholder="تصفير" autocomplete="off">
+    <div class="flex gap-2">
+      <button class="btn2 flex-1" onclick="closeModal()">إلغاء</button>
+      <button class="btnDanger flex-1" onclick="resetDataExecute()">تنفيذ التصفير</button>
+    </div></div>`);
+}
+function resetDataExecute(){
+  const v=(document.getElementById("resetConfirmText")||{}).value||"";
+  if(v.trim()!=="تصفير"){ alert("اكتب كلمة «تصفير» تماماً للتأكيد، أو ألغِ العملية."); return; }
+  stopTracking();
+  state = demoSession ? seedDemoState() : seedState();
+  normalizeState();
+  state.lastBackupAt=new Date().toISOString();
+  selectedAcademicYearId=state.settings.currentAcademicYearId;
+  currentTenantId=(activeOnly(state.tenants)[0]||{}).id || null;
+  tenantTab="dashboard";
+  save(); closeModal(); render();
+  alert("صُفّرت البيانات المحلية وعادت البيانات الافتراضية. حسابك في Firebase لم يُمس، ونسختك الاحتياطية منزّلة على جهازك.");
 }
 async function doReset(){
   const email=prompt("أدخل بريدك لإرسال رابط إعادة التعيين:");
@@ -1718,7 +1855,7 @@ function switchRole(r){
 }
 function render(){
   document.getElementById("year").textContent=new Date().getFullYear();
-  document.getElementById("modeBadge").textContent=firebaseReady?"متصل بـ Firebase":"وضع تجريبي محلي";
+  document.getElementById("modeBadge").textContent=demoSession?"🧪 حساب تجريبي — بيانات افتراضية":(firebaseReady?"متصل بـ Firebase":"وضع تجريبي محلي");
   const welcome=document.getElementById("welcome"), authBtn=document.getElementById("authBtn"),
         roleSelect=document.getElementById("roleSelect");
   roleSelect.classList.toggle("hidden", !!currentUser || !demoMode);
@@ -1726,7 +1863,7 @@ function render(){
   if(currentUser){
     welcome.textContent="مرحباً "+currentUser.name;
     welcome.classList.remove("hidden");
-    authBtn.textContent="تسجيل الخروج"; authBtn.onclick=doLogout;
+    authBtn.textContent="تسجيل الخروج"; authBtn.onclick=confirmLogout;
   } else {
     welcome.classList.add("hidden");
     authBtn.textContent="تسجيل الدخول"; authBtn.onclick=showLogin;
@@ -1736,7 +1873,8 @@ function render(){
   document.getElementById("app").innerHTML=`<div class="space-y-5">${(views[role]||viewVisitor)()}</div>`;
   if(document.getElementById("map")) setTimeout(()=>drawMap(tenant()),50);
 }
-if(auth) auth.onAuthStateChanged(user=>{ if(user) applyUser(user); });
+if(auth) auth.onAuthStateChanged(user=>{ if(user && !demoSession) applyUser(user); });
+try{ setTheme(localStorage.getItem("smartBusTheme")||"warm"); }catch(e){ setTheme("warm"); }
 save(); render();
 </script>
 </body>
