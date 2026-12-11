@@ -717,8 +717,14 @@ function openModal(title,body){
   document.getElementById("modal").classList.remove("hidden");
 }
 function closeModal(){ document.getElementById("modal").classList.add("hidden"); }
-const field=(label,name,value,type,extra)=>`<div><label class="lbl">${label}</label>
-  <input class="inp" name="${name}" type="${type||"text"}" value="${esc(value??"")}" ${extra||""}></div>`;
+const field=(label,name,value,type,extra)=>{
+  const input=`<input class="inp" name="${name}" type="${type||"text"}" value="${esc(value??"")}" ${extra||""}>`;
+  if(type!=="password") return `<div><label class="lbl">${label}</label>${input}</div>`;
+  return `<div><label class="lbl">${label}</label><div class="relative">${input}
+    <button type="button" aria-label="إظهار أو إخفاء كلمة المرور" title="إظهار أو إخفاء كلمة المرور"
+      class="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-lg px-1"
+      onclick="const i=this.parentElement.querySelector('input'); i.type=i.type==='password'?'text':'password'; this.textContent=i.type==='password'?'👁':'🙈';">👁</button></div></div>`;
+};
 function editTenant(id){
   const t=state.tenants.find(x=>x.id===id)||{name:"",type:"شركة",planId:state.plans[0].id,status:"تجريبي",endsAt:today(),contactEmail:"",contactPhone:""};
   openModal(id?"تعديل مشترك":"مشترك جديد",`<form onsubmit="saveTenant(event,'${id||""}')" class="space-y-3">
