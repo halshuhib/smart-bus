@@ -1,0 +1,201 @@
+/* اختبارات منطق محولات بيانات Firestore وقواعدها نصياً.
+   التشغيل: node tests/firestore-data.test.js */
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const assert = require("assert");
+
+const root = path.join(__dirname, "..");
+const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const rules = fs.readFileSync(path.join(root, "firestore.rules"), "utf8");
+
+// فحص نحو السكربت الرئيسي كاملاً دون تنفيذه
+const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+new vm.Script(scripts[scripts.length - 1]);
+console.log("✓ node syntax: السكربت الرئيسي سليم");
+
+// استخراج محولات البيانات النقية وتنفيذها معزولة
+const start = html.indexOf("/*__CLOUD_ADAPTERS_START__*/");
+const end = html.indexOf("/*__CLOUD_ADAPTERS_END__*/");
+assert(start >= 0 && end > start, "علامات محولات البيانات موجودة");
+const sandbox = {};
+vm.createContext(sandbox);
+vm.runInContext(html.slice(start, end) +
+  "\nthis.__api={decomposeState,composeState,diffDocs,canWritePath,writeAllowedByKeys,TENANT_SUBCOLLECTIONS};", sandbox);
+const { decomposeState, composeState, diffDocs, canWritePath, writeAllowedByKeys } = sandbox.__api;
+
+const state = {
+  plans: [{ id: "plan_pro", name: "الاحترافية", price: 499, maxBuses: 15, maxStudents: 600, maxDrivers: 15 }],
+  ads: [{ id: "ad1", advertiser: "مكتبة", active: true, paid: true }],
+  subscriptions: [{ id: "sub1", tenantId: "t1", planId: "plan_pro", amount: 499, status: "مدفوع" }],
+  settings: { schoolYearStart: "2026-08-23", schoolYearEnd: "2027-06-30", extraAdFee: 100,
+    currentAcademicYearId: "year_2026_2027",
+    academicYears: [{ id: "year_2026_2027", name: "2026/2027", startsAt: "2026-08-23", endsAt: "2027-06-30", status: "current" }] },
+  parentProfiles: [{ id: "pp1", uid: "uid_parent", tenantId: "t1", name: "أبو سارة",
+    phone: "0551112233", email: "parent@example.com",
+    addresses: [{ id: "addr1", label: "المنزل", lat: 25.38, lng: 49.66, isDefault: true }] }],
+  schoolRegistry: [{ id: "reg1", refId: "reg1", name: "ثانوية طارق بن زياد", city: "الأحساء",
+    status: "pending", addedByTenantId: "t1", lat: 25.39, lng: 49.59 }],
+  schoolRegistryOverrides: { reg_old: { archived: true, mergedInto: "reg1" } },
+  lastBackupAt: "2026-12-12T00:00:00.000Z",
+  tenants: [{
+    id: "t1", name: "شركة النقل", type: "شركة", planId: "plan_pro", status: "نشط",
+    startsAt: "2026-08-23", endsAt: "2027-06-30", contactEmail: "co@example.com", contactPhone: "0550000000",
+    discounts: { general: { month: "", pct: 0 }, earlyBirdPct: 10, fullTermPct: 15 },
+    schools: [{ id: "s1", refId: "reg1", name: "ثانوية طارق بن زياد", monthlyFee: 350 }],
+    buses: [{ id: "b1", plate: "أ ب ج 1234", capacity: 30, driverId: "d1", liveLat: 25.38, liveLng: 49.66, liveAt: "07:00" }],
+    drivers: [{ id: "d1", name: "محمد", email: "driver@example.com", busId: "b1" }],
+    students: [{ id: "st1", name: "سارة", schoolId: "s1", busId: "b1", status: "approved",
+      parentUid: "uid_parent", parentEmail: "Parent@Example.com", parentProfileId: "pp1" }],
+    holidays: [{ id: "h1", name: "إجازة", date: "2027-01-04" }],
+    payments: [{ id: "p1", studentId: "st1", month: "2026-12", amount: 350, type: "سداد" }],
+    notes: [{ id: "n1", studentId: "st1", text: "ملاحظة", read: false }],
+    adsOwn: [{ id: "tad1", advertiser: "شركة النقل", free: true, active: true }],
+    attendance: { "2026-12-12": { st1: true } },
+    yearArchives: [{ id: "ya1", yearId: "year_2025_2026", students: [] }]
+  }]
+};
+
+const docs = decomposeState(state);
+// مستندات منفصلة لا حالة واحدة
+["platform/settings", "academicYears/year_2026_2027", "plans/plan_pro", "ads/ad1",
+ "subscriptions/sub1", "schoolRegistry/reg1", "parentProfiles/uid_parent",
+ "tenants/t1", "tenants/t1/private/core", "tenants/t1/schools/s1", "tenants/t1/buses/b1",
+ "tenants/t1/drivers/d1", "tenants/t1/students/st1", "tenants/t1/payments/p1",
+ "tenants/t1/notes/n1", "tenants/t1/holidays/h1", "tenants/t1/adsOwn/tad1",
+ "tenants/t1/attendance/2026-12-12", "tenants/t1/yearArchives/ya1"
+].forEach(p => assert(docs[p], "مستند موجود: " + p));
+assert(!docs["tenants/t1"].discounts, "الخصومات ليست في مستند المشترك المقروء للمسجلين");
+assert.strictEqual(docs["tenants/t1/private/core"].discounts.earlyBirdPct, 10);
+assert.strictEqual(docs["tenants/t1/payments/p1"].parentUid, "uid_parent");
+assert.strictEqual(docs["tenants/t1/payments/p1"].parentEmail, "parent@example.com");
+assert.strictEqual(JSON.stringify(docs["tenants/t1/buses/b1"].parentUids), JSON.stringify(["uid_parent"]));
+assert.strictEqual(JSON.stringify(docs["tenants/t1/attendance/2026-12-12"].parentEmails), JSON.stringify(["parent@example.com"]));
+console.log("✓ decompose: مستندات منفصلة وربط ولي الأمر والخصومات الخاصة");
+
+// رحلة ذهاب وعودة
+const back = composeState(docs);
+assert.strictEqual(back.tenants.length, 1);
+assert.strictEqual(back.tenants[0].students[0].name, "سارة");
+assert.strictEqual(back.tenants[0].attendance["2026-12-12"].st1, true);
+assert.strictEqual(back.tenants[0].discounts.fullTermPct, 15);
+assert.strictEqual(back.settings.academicYears[0].id, "year_2026_2027");
+assert.strictEqual(back.schoolRegistry[0].status, "pending");
+assert.strictEqual(back.parentProfiles[0].addresses[0].isDefault, true);
+assert.strictEqual(back.lastBackupAt, "2026-12-12T00:00:00.000Z");
+// حضور مؤرشف لا يعود
+const docsArch = JSON.parse(JSON.stringify(docs));
+docsArch["tenants/t1/attendance/2026-12-12"].archived = true;
+assert.strictEqual(JSON.stringify(composeState(docsArch).tenants[0].attendance), "{}");
+console.log("✓ compose: تركيب الحالة والحضور المؤرشف لا يعود");
+
+// الفروق: جديد ومتغير ومختفٍ يُؤرشف دون حذف، والمؤرشف أصلاً يُترك
+const next = JSON.parse(JSON.stringify(docs));
+next["tenants/t1/students/st1"].grade = "الرابع";
+next["tenants/t1/students/st2"] = { id: "st2", name: "خالد", status: "pending" };
+delete next["tenants/t1/notes/n1"];
+const prev = JSON.parse(JSON.stringify(docs));
+prev["tenants/t1/holidays/h_old"] = { id: "h_old", archived: true };
+const diff = diffDocs(prev, next, "2026-12-12T01:00:00.000Z");
+assert(diff.writes.some(w => w.path === "tenants/t1/students/st1" && !w.isNew));
+assert(diff.writes.some(w => w.path === "tenants/t1/students/st2" && w.isNew));
+assert.strictEqual(diff.archives.length, 1);
+assert.strictEqual(diff.archives[0].path, "tenants/t1/notes/n1");
+assert.strictEqual(diff.archives[0].data.archived, true);
+assert(!diff.archives.some(a => a.path.includes("h_old")));
+console.log("✓ diff: كتابة الفروق وأرشفة المختفي دون حذف");
+
+// صلاحيات الكتابة من العميل بحسب الدور
+const owner = { role: "owner", uid: "o", tenantId: "" };
+const tenant = { role: "tenant", uid: "u1", tenantId: "t1" };
+const driver = { role: "driver", uid: "u2", tenantId: "t1" };
+const parent = { role: "parent", uid: "uid_parent", tenantId: "t1" };
+assert.strictEqual(canWritePath("plans/plan_pro", owner), true);
+assert.strictEqual(canWritePath("tenants/t1/students/st1", tenant), true);
+assert.strictEqual(canWritePath("tenants/t2/students/st1", tenant), false);
+assert.strictEqual(canWritePath("schoolRegistry/reg2", tenant), "createOnly");
+assert.strictEqual(canWritePath("plans/plan_pro", tenant), false);
+assert.strictEqual(canWritePath("subscriptions/sub1", tenant), true);
+assert.strictEqual(canWritePath("tenants/t1/attendance/2026-12-12", driver), true);
+assert.strictEqual(canWritePath("tenants/t1/buses/b1", driver), true);
+assert.strictEqual(canWritePath("tenants/t1/students/st1", driver), false);
+assert.strictEqual(canWritePath("parentProfiles/uid_parent", parent), true);
+assert.strictEqual(canWritePath("parentProfiles/other", parent), false);
+assert.strictEqual(canWritePath("tenants/t1/payments/p2", parent), true);
+assert.strictEqual(canWritePath("tenants/t1/buses/b1", parent), false);
+assert.strictEqual(canWritePath("tenants/t1/students/st1", { role: "visitor" }), false);
+assert.strictEqual(writeAllowedByKeys("tenants/t1/students/st1",
+  { id: "st1", status: "awaiting_bus" }, { id: "st1", status: "approved" }, parent), false);
+assert.strictEqual(writeAllowedByKeys("tenants/t1/students/st1",
+  { id: "st1", parentPhone: "055" }, { id: "st1", parentPhone: "056" }, parent), true);
+assert.strictEqual(writeAllowedByKeys("tenants/t1/buses/b1",
+  { id: "b1", capacity: 9 }, { id: "b1", capacity: 30 }, driver), false);
+assert.strictEqual(writeAllowedByKeys("tenants/t1",
+  { id: "t1", planId: "x" }, { id: "t1", planId: "y" }, tenant), false);
+console.log("✓ canWritePath: عزل الأدوار في العميل وحارس حقول الكتابة");
+
+// القواعد نصياً
+assert(!/allow delete: if (true|isOwner)/.test(rules), "لا حذف مسموحاً لأحد");
+assert((rules.match(/allow delete: if false;/g) || []).length >= 15, "الحذف مرفوض في كل المجموعات");
+["platform/settings", "academicYears", "plans", "ads", "subscriptions", "schoolRegistry",
+ "parentProfiles", "users", "tenants", "schools", "buses", "drivers", "students",
+ "payments", "notes", "holidays", "adsOwn", "attendance", "yearArchives", "private"
+].forEach(c => assert(rules.includes("match /" + c), "قاعدة للمجموعة: " + c));
+assert(rules.includes("halshuhiyb@gmail.com"), "بريد المالك في القواعد");
+assert(rules.includes("hasOnly(['liveLat', 'liveLng', 'liveAt'])"), "السائق يحدّث موقع باصه فقط");
+assert(rules.includes("request.resource.data.status == 'pending'"), "طلب ولي الأمر معلق ومدرسة المشترك بانتظار الاعتماد");
+assert(rules.includes("request.resource.data.addedByTenantId == myTenant()"), "إضافة السجل من مشتركها");
+assert(rules.includes("match /{document=**}"), "رفض كل ما عدا النموذج");
+assert(!/allow read, write: if true/.test(rules), "لا فتح عام");
+console.log("✓ firestore.rules: النموذج كامل ولا حذف ولا فتح عام");
+
+
+/* مزامنة الفروق بمحاكاة Firestore: كتابة المتغير فقط وأرشفة المختفي */
+(async () => {
+  const layerStart = html.indexOf("/*__CLOUD_ADAPTERS_START__*/");
+  const layerEnd = html.indexOf("function setTheme(name){");
+  const writes = [];
+  const mockRef = path => ({
+    path,
+    collection: name => ({ doc: id => mockRef(path + "/" + name + "/" + id) })
+  });
+  const mockDb = {
+    collection: name => ({ doc: id => mockRef(name + "/" + id) }),
+    batch: () => {
+      const ops = [];
+      return {
+        set: (ref, data, opts) => ops.push({ path: ref.path, data, merge: !!(opts && opts.merge) }),
+        commit: async () => { writes.push(...ops); }
+      };
+    }
+  };
+  const sb = {
+    console, setTimeout, clearTimeout,
+    db: mockDb, demoSession: false, alert: () => {},
+    today: () => "2026-12-12",
+    seedState: () => state, normalizeState: () => {},
+    activeOnly: list => (list || []).filter(x => x && !x.archived),
+    render: () => {}, updateBusMarker: () => false, role: "tenant"
+  };
+  vm.createContext(sb);
+  vm.runInContext(html.slice(layerStart, layerEnd), sb);
+  sb.state = JSON.parse(JSON.stringify(state));
+  await vm.runInContext(`(async () => {
+    cloudSession = true;
+    cloudCtx = { role: "tenant", uid: "u1", tenantId: "t1" };
+    cloudSnapshot = decomposeState(state);
+    state.tenants[0].students[0].grade = "الرابع";
+    state.tenants[0].notes = [];
+    state.plans[0].price = 1;
+    await flushCloudSync();
+  })()`, sb);
+  const paths = writes.map(w => w.path).sort();
+  assert(paths.includes("tenants/t1/students/st1"), "كُتب الطالب المتغير");
+  assert(paths.includes("tenants/t1/notes/n1"), "أُرشفت الملاحظة المختفية");
+  assert(writes.find(w => w.path === "tenants/t1/notes/n1").merge, "الأرشفة دمج لا حذف");
+  assert(!paths.includes("plans/plan_pro"), "المشترك لا يكتب الخطط");
+  assert(!paths.includes("tenants/t1/buses/b1"), "غير المتغير لا يُكتب");
+  console.log("✓ flushCloudSync: فروق فقط، أرشفة بالدمج، وفلترة صلاحيات الدور");
+  console.log("\nاكتملت كل الاختبارات بنجاح.");
+})().catch(e => { console.error(e); process.exit(1); });

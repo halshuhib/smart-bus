@@ -1,145 +1,285 @@
 rules_version = '2';
 
-// حافلتي الذكية — قواعد أمان Firestore
-// نموذج البيانات المتوقع:
-//   users/{uid}                 { email, role: owner|tenantAdmin|driver|parent, tenantId, studentIds: [] }
-//   tenants/{tenantId}          بيانات المشترك وخطته وحالته
-//   tenants/{tenantId}/schools|buses|drivers|students|payments|notes|attendance|holidays/{docId}
-//   plans/{planId}              خطط الاشتراك وحدودها
-//   subscriptions/{subId}       اشتراكات المشتركين
-//   ads/{adId}                  الإعلانات المدفوعة للبنر
+// حافلتي الذكية — قواعد أمان Firestore (Spark مجاناً، دون Blaze)
+// نموذج مستندات منفصلة لا حالة واحدة:
+//   platform/settings                 { schoolYearStart, schoolYearEnd, extraAdFee,
+//                                       currentAcademicYearId, lastBackupAt }
+//   academicYears/{yearId}            سجل السنوات الدراسية
+//   plans/{planId}                    خطط الاشتراك (قراءة عامة، كتابة للمالك)
+//   ads/{adId}                        إعلانات بنر المالك (النشطة قراءة عامة)
+//   subscriptions/{subId}             اشتراكات المشتركين
+//   schoolRegistry/{refId}            سجل المدارس المشترك (يبدأ فارغاً، إضافة فقط)
+//   parentProfiles/{uid}              ملف ولي الأمر وعناوينه
+//   users/{uid}                       { email, name, role: owner|tenantAdmin|driver|parent,
+//                                       tenantId, studentIds: [], driverId?, parentProfileId? }
+//   tenants/{tenantId}                بيانات المشترك وخصوماته وحالته
+//   tenants/{tenantId}/schools|buses|drivers|students|payments|notes|
+//                      holidays|adsOwn|attendance|yearArchives/{docId}
 // المالك: halshuhiyb@gmail.com (بريد موثّق في Firebase Auth)
+// لا حذف إطلاقاً في أي مجموعة: الأرشفة فقط.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
+    function myEmail() { return signedIn() ? request.auth.token.email : ''; }
     function isOwner() {
-      return signedIn() && request.auth.token.email == 'halshuhiyb@gmail.com'
-             && request.auth.token.email_verified == true;
+      // هوية المالك حساب البريد نفسه في Firebase Auth؛ لا حساب آخر يحمل هذا البريد.
+      return signedIn() && myEmail() == 'halshuhiyb@gmail.com';
+    }
+    function hasProfile() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
     function profile() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
-    function myRole() { return signedIn() ? profile().role : ''; }
-    function myTenant() { return signedIn() ? profile().tenantId : ''; }
+    function myRole() { return hasProfile() ? profile().role : ''; }
+    function myTenant() { return hasProfile() ? profile().tenantId : ''; }
     function isTenantAdmin(tenantId) {
       return signedIn() && myRole() == 'tenantAdmin' && myTenant() == tenantId;
     }
+    function isDriverOf(tenantId) {
+      return signedIn() && myRole() == 'driver' && myTenant() == tenantId;
+    }
+    function isParent() { return signedIn() && myRole() == 'parent'; }
     function isTenantMember(tenantId) {
       return signedIn() && myTenant() == tenantId
              && myRole() in ['tenantAdmin', 'driver', 'parent'];
     }
-
-    // ملفات المستخدمين: كل مستخدم يقرأ ملفه، والمالك يدير الكل.
-    // لا يستطيع مستخدم تغيير دوره أو مشتركه بنفسه.
-    match /users/{uid} {
-      allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
-      allow create: if isOwner();
-      allow update: if isOwner()
-                    || (signedIn() && request.auth.uid == uid
-                        && request.resource.data.role == resource.data.role
-                        && request.resource.data.tenantId == resource.data.tenantId
-                        && request.resource.data.studentIds == resource.data.studentIds);
-      allow delete: if isOwner();
+    function tenantContactEmail(tenantId) {
+      return get(/databases/$(database)/documents/tenants/$(tenantId)).data.contactEmail;
+    }
+    // طالب يخص ولي الأمر الداخل: بربط الحساب أو ببريده المسجل أو بقائمة أبنائه في ملفه
+    function isMyStudent(tenantId, studentId, data) {
+      return isParent() && (
+        data.parentUid == request.auth.uid
+        || data.parentEmail == myEmail()
+        || (myTenant() == tenantId && studentId in profile().studentIds)
+      );
+    }
+    function studentData(tenantId, studentId) {
+      return get(/databases/$(database)/documents/tenants/$(tenantId)/students/$(studentId)).data;
     }
 
-    // الخطط: قراءة عامة لعرضها في الصفحة التسويقية، وكتابة للمالك فقط.
+    // إعدادات المنصة والسنوات والخطط: قراءة عامة للصفحة التسويقية، وكتابة للمالك فقط.
+    match /platform/settings {
+      allow read: if true;
+      allow create, update: if isOwner();
+      allow delete: if false;
+    }
+    match /academicYears/{yearId} {
+      allow read: if true;
+      allow create, update: if isOwner();
+      allow delete: if false;
+    }
     match /plans/{planId} {
       allow read: if true;
-      allow write: if isOwner();
+      allow create, update: if isOwner();
+      allow delete: if false;
     }
 
-    // الإعلانات: النشطة فقط قراءة عامة للبنر، وكتابة للمالك فقط.
+    // إعلانات بنر المالك: النشطة فقط قراءة عامة، وكتابة للمالك فقط.
     match /ads/{adId} {
       allow read: if resource.data.active == true || isOwner();
-      allow write: if isOwner();
+      allow create, update: if isOwner();
+      allow delete: if false;
     }
 
-    // الاشتراكات: المالك كامل، ومدير المشترك يقرأ اشتراكه فقط.
+    // ملفات المستخدمين والأدوار: الصفة من الحساب لا من اختيار الداخل.
+    // الإنشاء الذاتي مقيد بدليل مسجل سلفاً: بريد تواصل مشترك لمديره،
+    // بريد سائق مسجل لسائقه، وغير ذلك ولي أمر بلا أبناء ممنوحين ذاتياً.
+    match /users/{uid} {
+      allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
+      allow create: if isOwner()
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.email == myEmail()
+            && request.resource.data.studentIds == []
+            && (
+              (request.resource.data.role == 'parent')
+              || (request.resource.data.role == 'tenantAdmin'
+                  && tenantContactEmail(request.resource.data.tenantId) == myEmail())
+              || (request.resource.data.role == 'driver'
+                  && get(/databases/$(database)/documents/tenants/$(request.resource.data.tenantId)/drivers/$(request.resource.data.driverId)).data.email == myEmail())
+            ));
+      // المستخدم يحدّث اسمه وجواله فقط؛ الدور والمشترك والأبناء بيد المالك.
+      allow update: if isOwner()
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.tenantId == resource.data.tenantId
+            && request.resource.data.studentIds == resource.data.studentIds
+            && request.resource.data.email == resource.data.email);
+      allow delete: if false;
+    }
+
+    // ملف ولي الأمر وعناوينه: صاحبه والمالك فقط.
+    match /parentProfiles/{uid} {
+      allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if isOwner() || (signedIn() && request.auth.uid == uid);
+      allow delete: if false;
+    }
+
+    // سجل المدارس المشترك: المسجلون يقرأونه (مدارسه أسماء ومواقع عامة للاختيار)،
+    // المشترك يضيف مدرسة مرة واحدة بحالة انتظار، والمالك يعتمد ويؤرشف ويدمج.
+    match /schoolRegistry/{refId} {
+      allow read: if signedIn();
+      allow create: if isOwner()
+        || (signedIn() && myRole() == 'tenantAdmin'
+            && request.resource.data.addedByTenantId == myTenant()
+            && request.resource.data.status == 'pending');
+      allow update: if isOwner();
+      allow delete: if false;
+    }
+
+    // الاشتراكات: المالك كامل؛ مدير المشترك يقرأ اشتراكه؛
+    // وطلب الاشتراك الأول ينشئ اشتراكاً تجريبياً لمشترك بريد تواصله هو الداخل.
     match /subscriptions/{subId} {
       allow read: if isOwner()
-                  || (signedIn() && myRole() == 'tenantAdmin'
-                      && resource.data.tenantId == myTenant());
-      allow write: if isOwner();
+        || (signedIn() && myRole() == 'tenantAdmin'
+            && resource.data.tenantId == myTenant());
+      allow create: if isOwner()
+        || (signedIn() && request.resource.data.status == 'تجريبي'
+            && request.resource.data.amount == 0
+            && tenantContactEmail(request.resource.data.tenantId) == myEmail());
+      // مدير المشترك يحدّث فترة اشتراكه عند الترحيل للسنة القادمة فقط، لا مبلغه ولا حالته.
+      allow update: if isOwner()
+        || (signedIn() && myRole() == 'tenantAdmin' && resource.data.tenantId == myTenant()
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['startsAt', 'endsAt']));
+      allow delete: if false;
     }
 
-    // المشتركون وبيانات تشغيلهم: عزل صارم لكل مشترك.
+    // المشتركون: اسم الشركة ومدارسها وأسعارها معلومة اختيار لولي الأمر المسجل،
+    // فتُقرأ للمُسجلين؛ وبيانات التشغيل (طلاب ومالية وحضور) معزولة صارماً أدناه.
     match /tenants/{tenantId} {
-      allow read: if isOwner() || isTenantMember(tenantId);
-      allow create, delete: if isOwner();
-      allow update: if isOwner() || isTenantAdmin(tenantId);
+      allow read: if signedIn();
+      // طلب اشتراك جديد: الداخل ينشئ مشتركاً بريد تواصله بريده هو.
+      allow create: if isOwner()
+        || (signedIn() && request.resource.data.contactEmail == myEmail()
+            && request.resource.data.status == 'تجريبي');
+      // مدير المشترك يعدّل خصوماته وتواصله وفترة سنته، لا خطته ولا حالته ولا أرشفته.
+      allow update: if isOwner()
+        || (isTenantAdmin(tenantId)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['discounts', 'contactPhone', 'currentAcademicYearId',
+                           'startsAt', 'endsAt', 'lastBackupAt']));
+      allow delete: if false;
 
-      // المدارس والباصات والإجازات: أعضاء المشترك يقرأون، والمدير يكتب.
-      // السائق يحدّث موقع باصه فقط (liveLat/liveLng/liveAt).
+      // مدارس المشترك وأسعارها: قراءة للمسجلين للاختيار، وكتابة لمديره والمالك.
       match /schools/{docId} {
-        allow read: if isOwner() || isTenantMember(tenantId);
-        allow write: if isOwner() || isTenantAdmin(tenantId);
+        allow read: if signedIn();
+        allow create, update: if isOwner() || isTenantAdmin(tenantId);
+        allow delete: if false;
       }
       match /holidays/{docId} {
         allow read: if isOwner() || isTenantMember(tenantId);
-        allow write: if isOwner() || isTenantAdmin(tenantId);
+        allow create, update: if isOwner() || isTenantAdmin(tenantId);
+        allow delete: if false;
       }
-      match /buses/{busId} {
+      // إعلانات المشترك الخاصة: أعضاؤه يقرأون، مديره يكتب، والمالك يسجل سداد الإضافي.
+      match /adsOwn/{docId} {
         allow read: if isOwner() || isTenantMember(tenantId);
-        allow create, delete: if isOwner() || isTenantAdmin(tenantId);
-        allow update: if isOwner() || isTenantAdmin(tenantId)
-                      || (signedIn() && myRole() == 'driver' && myTenant() == tenantId
-                          && resource.data.driverUid == request.auth.uid
-                          && request.resource.data.diff(resource.data)
-                               .affectedKeys().hasOnly(['liveLat', 'liveLng', 'liveAt']));
+        // المشترك لا يسجل سداد إعلانه الإضافي بنفسه؛ السداد بيد المالك.
+        allow create: if isOwner()
+          || (isTenantAdmin(tenantId)
+              && (request.resource.data.paid == false || request.resource.data.free == true));
+        allow update: if isOwner()
+          || (isTenantAdmin(tenantId)
+              && (request.resource.data.paid == false || request.resource.data.free == true
+                  || resource.data.paid == true));
+        allow delete: if false;
+      }
+      // خصومات المشترك الخاصة: مديره والمالك فقط، لا تظهر للمسجلين.
+      match /private/{docId} {
+        allow read, create, update: if isOwner() || isTenantAdmin(tenantId);
+        allow delete: if false;
+      }
+      // نسخ السنوات المؤرشفة: مدير المشترك والمالك فقط.
+      match /yearArchives/{docId} {
+        allow read, create, update: if isOwner() || isTenantAdmin(tenantId);
+        allow delete: if false;
       }
 
-      // السائقون: المدير كامل، والسائق يقرأ ملفه.
+      // الباصات: أعضاء المشترك يقرأون (ولي الأمر موقع باص ابنه)،
+      // والسائق يحدّث موقع باصه فقط كل 30 ثانية أثناء التحرك.
+      match /buses/{busId} {
+        allow read: if isOwner() || isTenantMember(tenantId)
+          || (isParent() && (request.auth.uid in resource.data.parentUids
+                             || myEmail() in resource.data.parentEmails));
+        allow create: if isOwner() || isTenantAdmin(tenantId);
+        allow update: if isOwner() || isTenantAdmin(tenantId)
+          || (isDriverOf(tenantId)
+              && get(/databases/$(database)/documents/tenants/$(tenantId)/drivers/$(resource.data.driverId)).data.email == myEmail()
+              && request.resource.data.diff(resource.data)
+                   .affectedKeys().hasOnly(['liveLat', 'liveLng', 'liveAt']));
+        allow delete: if false;
+      }
+
+      // السائقون: المدير كامل، والسائق يقرأ ملفه ببريده المسجل.
       match /drivers/{driverId} {
         allow read: if isOwner() || isTenantAdmin(tenantId)
-                    || (signedIn() && myRole() == 'driver' && myTenant() == tenantId
-                        && resource.data.uid == request.auth.uid);
-        allow write: if isOwner() || isTenantAdmin(tenantId);
+          || (signedIn() && resource.data.email == myEmail());
+        allow create, update: if isOwner() || isTenantAdmin(tenantId);
+        allow delete: if false;
       }
 
-      // الطلاب: المدير كامل؛ السائق يقرأ طلاب باصه؛ ولي الأمر يقرأ أبناءه فقط.
+      // الطلاب: المدير كامل؛ السائق طلاب باصه فقط؛ ولي الأمر أبناءه وطلباته فقط،
+      // وينشئ طلب تسجيل معلقاً مربوطاً بحسابه، ويحدّث بيانات تواصله وعنوان ابنه فقط.
       match /students/{studentId} {
         allow read: if isOwner() || isTenantAdmin(tenantId)
-                    || (signedIn() && myRole() == 'driver' && myTenant() == tenantId
-                        && resource.data.busDriverUid == request.auth.uid)
-                    || (signedIn() && myRole() == 'parent' && myTenant() == tenantId
-                        && studentId in profile().studentIds);
-        allow write: if isOwner() || isTenantAdmin(tenantId);
+          || (isDriverOf(tenantId)
+              && get(/databases/$(database)/documents/tenants/$(tenantId)/buses/$(resource.data.busId)).data.driverId != ''
+              && get(/databases/$(database)/documents/tenants/$(tenantId)/drivers/$(get(/databases/$(database)/documents/tenants/$(tenantId)/buses/$(resource.data.busId)).data.driverId)).data.email == myEmail())
+          || isMyStudent(tenantId, studentId, resource.data);
+        allow create: if isOwner() || isTenantAdmin(tenantId)
+          || (isParent()
+              && request.resource.data.parentUid == request.auth.uid
+              && request.resource.data.parentEmail == myEmail()
+              && request.resource.data.status == 'pending'
+              && request.resource.data.source == 'parent'
+              && request.resource.data.busId == ''
+              && request.resource.data.exempt == false
+              && request.resource.data.permanentDiscountPct == 0);
+        allow update: if isOwner() || isTenantAdmin(tenantId)
+          || (isMyStudent(tenantId, studentId, resource.data)
+              && request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['parentName', 'parentPhone', 'parentEmail', 'parentProfileId',
+                             'addressId', 'splShortAddress', 'homeLat', 'homeLng', 'photoUrl']));
+        allow delete: if false;
       }
 
       // المالية: المدير كامل؛ ولي الأمر يقرأ حركات أبنائه وينشئ سداداً لهم فقط.
       match /payments/{paymentId} {
         allow read: if isOwner() || isTenantAdmin(tenantId)
-                    || (signedIn() && myRole() == 'parent' && myTenant() == tenantId
-                        && resource.data.studentId in profile().studentIds);
+          || (isParent() && (resource.data.parentUid == request.auth.uid
+                             || resource.data.parentEmail == myEmail()));
         allow create: if isOwner() || isTenantAdmin(tenantId)
-                      || (signedIn() && myRole() == 'parent' && myTenant() == tenantId
-                          && request.resource.data.studentId in profile().studentIds
-                          && request.resource.data.type == 'سداد');
-        allow update, delete: if isOwner() || isTenantAdmin(tenantId);
+          || (request.resource.data.type == 'سداد'
+              && isMyStudent(tenantId, request.resource.data.studentId,
+                             studentData(tenantId, request.resource.data.studentId)));
+        allow update: if isOwner() || isTenantAdmin(tenantId);
+        allow delete: if false;
       }
 
-      // الحضور/الركوب: السائق والمدير يكتبان، وولي الأمر يقرأ أبناءه.
+      // الحضور/الركوب اليومي: السائق والمدير يكتبان، وأعضاء المشترك يقرأون يومهم.
       match /attendance/{docId} {
-        allow read: if isOwner() || isTenantAdmin(tenantId)
-                    || (signedIn() && myTenant() == tenantId
-                        && (myRole() == 'driver'
-                            || (myRole() == 'parent'
-                                && resource.data.studentId in profile().studentIds)));
-        allow write: if isOwner() || isTenantAdmin(tenantId)
-                     || (signedIn() && myRole() == 'driver' && myTenant() == tenantId);
+        allow read: if isOwner() || isTenantMember(tenantId)
+          || (isParent() && (request.auth.uid in resource.data.parentUids
+                             || myEmail() in resource.data.parentEmails));
+        allow create, update: if isOwner() || isTenantAdmin(tenantId) || isDriverOf(tenantId);
+        allow delete: if false;
       }
 
-      // ملاحظات أولياء الأمور: ولي الأمر ينشئ لأبنائه ويقرأ ملاحظاته، والمدير يدير الكل.
+      // ملاحظات أولياء الأمور: ولي الأمر ينشئ لأبنائه ويقرأ ملاحظات أبنائه، والمدير يدير الكل.
       match /notes/{noteId} {
         allow read: if isOwner() || isTenantAdmin(tenantId)
-                    || (signedIn() && myRole() == 'parent' && myTenant() == tenantId
-                        && resource.data.studentId in profile().studentIds);
+          || (isParent() && (resource.data.parentUid == request.auth.uid
+                             || resource.data.parentEmail == myEmail()));
         allow create: if isOwner() || isTenantAdmin(tenantId)
-                      || (signedIn() && myRole() == 'parent' && myTenant() == tenantId
-                          && request.resource.data.studentId in profile().studentIds);
-        allow update, delete: if isOwner() || isTenantAdmin(tenantId);
+          || isMyStudent(tenantId, request.resource.data.studentId,
+                         studentData(tenantId, request.resource.data.studentId));
+        allow update: if isOwner() || isTenantAdmin(tenantId);
+        allow delete: if false;
       }
     }
 
