@@ -238,3 +238,97 @@ console.log("✓ منتج فعلي: لا تجريبي، والدخول والا�
   assert(html.includes("const p=planById(planId);"), "نموذج طلب الاشتراك يفتح بالخطة الافتراضية");
   console.log("✓ خطط افتراضية للزائر قبل الزرع، وزر اشتراك فاعل");
 }
+
+// معالج ولي الأمر وقواعد الجنس والمرحلة والباص: سلسلة كاملة بابنين بمرحلتين مختلفتين
+{
+  const gStart = html.indexOf("/*__GENDER_RULES_START__*/");
+  const gEnd = html.indexOf("/*__GENDER_RULES_END__*/");
+  assert(gStart >= 0 && gEnd > gStart, "علامات قواعد الجنس موجودة");
+  const sb3 = { console };
+  vm.createContext(sb3);
+  vm.runInContext(`
+    const isActive = x => x && !x.archived;
+    const activeOnly = list => (list || []).filter(isActive);
+    const isValidNationalId = v => /^\\d{10}$/.test(String(v || "").trim());
+    const finiteCoord = v => { const n = parseFloat(v); return isFinite(n) ? n : null; };
+    const hasCoords = x => x && finiteCoord(x.lat) !== null && finiteCoord(x.lng) !== null;
+    const activeAddresses = p => activeOnly(p ? p.addresses : []);
+    const approvedStudents = t => activeOnly(t.students).filter(s => !s.status || s.status === "approved");
+    ${html.slice(gStart, gEnd)}
+  `, sb3);
+  const run = code => vm.runInContext(code, sb3);
+
+  // ولي أمر جديد: المعالج ناقص حتى السكن الافتراضي على الخريطة وبيانات الأبناء
+  run(`profile = { name: "أبو ليان", phone: "0551112233", addresses: [], children: [] };`);
+  assert.strictEqual(run("parentWizardState(profile).complete"), false, "المعالج يمنع الاختيار قبل الإكمال");
+  run(`profile.addresses.push({ id: "addr1", label: "المنزل", lat: 25.38, lng: 49.66, isDefault: true });`);
+  assert.strictEqual(run("parentWizardState(profile).complete"), false, "بلا أبناء لا يكتمل المعالج");
+  // ابنة طفولة مبكرة وابن ابتدائي، الصورة اختيارية
+  run(`profile.children.push(
+    { id: "c1", nationalId: "1100000001", firstName: "ليان", gender: "أنثى", stage: "طفولة مبكرة", contactPhone: "0551112233", photoUrl: "" },
+    { id: "c2", nationalId: "1100000002", firstName: "فهد", gender: "ذكر", stage: "ابتدائي", contactPhone: "+966551112233", photoUrl: "" });`);
+  assert.strictEqual(run("parentWizardState(profile).complete"), true, "يكتمل المعالج بالسكن وابنين مكتملين");
+  run(`profile.children[1].contactPhone = "123";`);
+  assert.strictEqual(run("parentWizardState(profile).complete"), false, "جوال تواصل غير صحيح يوقف المعالج");
+  run(`profile.children[1].contactPhone = "0551112233";`);
+
+  // المدارس الظاهرة لكل ابن: مرحلته وجنسه فقط، والطفولة المبكرة مختلطة
+  run(`schools = [
+    { name: "روضة النور", stage: "طفولة مبكرة", gender: "بنين وبنات" },
+    { name: "ابتدائية البنين", stage: "ابتدائي", gender: "بنين" },
+    { name: "ابتدائية البنات", stage: "ابتدائي", gender: "بنات" },
+    { name: "ثانوية البنات", stage: "ثانوي", gender: "بنات" },
+    { name: "جامعة البنين", stage: "جامعة", gender: "بنين" }];`);
+  assert.strictEqual(run(`schools.filter(x => schoolMatchesChild(x, profile.children[0])).map(x => x.name).join(",")`),
+    "روضة النور", "ابنة الطفولة المبكرة لا ترى إلا مدرستها المختلطة");
+  assert.strictEqual(run(`schools.filter(x => schoolMatchesChild(x, profile.children[1])).map(x => x.name).join(",")`),
+    "ابتدائية البنين", "ابن الابتدائي لا يرى إلا مدارس مرحلته وجنسه");
+
+  // شركة تخدم المدرستين، واعتماد كل ابن على باص متوافق ومنع الباص المخالف
+  run(`tenant = { schools: [
+      { id: "s_early", name: "روضة النور", stage: "طفولة مبكرة", gender: "بنين وبنات", monthlyFee: 300 },
+      { id: "s_boys", name: "ابتدائية البنين", stage: "ابتدائي", gender: "بنين", monthlyFee: 350 },
+      { id: "s_girls", name: "ابتدائية البنات", stage: "ابتدائي", gender: "بنات", monthlyFee: 350 }],
+    buses: [
+      { id: "b_early", plate: "روضة", capacity: 20, schoolId: "s_early" },
+      { id: "b_boys", plate: "بنين", capacity: 20, schoolId: "s_boys" },
+      { id: "b_girls", plate: "بنات", capacity: 20, schoolId: "s_girls" }],
+    students: [
+      { id: "st1", name: "ليان", gender: "أنثى", stage: "طفولة مبكرة", schoolId: "s_early", busId: "", status: "pending", homeLat: 25.38, homeLng: 49.66 },
+      { id: "st2", name: "فهد", gender: "ذكر", stage: "ابتدائي", schoolId: "s_boys", busId: "", status: "pending", homeLat: 25.39, homeLng: 49.67 },
+      { id: "st3", name: "سارة", gender: "أنثى", stage: "ابتدائي", schoolId: "s_girls", busId: "b_girls", status: "approved" }] };`);
+  assert(run(`busGenderConflict(tenant, "b_girls", tenant.students[1], "st2")`).includes("لا يمكن جمع الجنسين")
+    || run(`busGenderConflict(tenant, "b_girls", tenant.students[1], "st2")`).includes("لا يناسب"),
+    "يُمنع تعيين الابن لباص بنات الابتدائي");
+  assert.strictEqual(run(`busGenderConflict(tenant, "b_early", tenant.students[0], "st1")`), "",
+    "ابنة الطفولة المبكرة تُقبل في باص مدرستها المختلطة");
+  assert.strictEqual(run(`busGenderConflict(tenant, "b_boys", tenant.students[1], "st2")`), "",
+    "ابن الابتدائي يُقبل في باص بنين مرحلته");
+  // اعتماد الاثنين: يظهران في ركاب باصيهما (المسار والحضور) وماليتهما بسعر مدرسة كل منهما
+  run(`tenant.students[0].busId = "b_early"; tenant.students[0].status = "approved";
+       tenant.students[1].busId = "b_boys"; tenant.students[1].status = "approved";`);
+  assert.strictEqual(run(`approvedStudents(tenant).filter(x => x.busId === "b_early").length`), 1, "الابنة في مسار باصها وحضوره");
+  assert.strictEqual(run(`approvedStudents(tenant).filter(x => x.busId === "b_boys").length`), 1, "الابن في مسار باصه وحضوره");
+  assert.strictEqual(run(`tenant.schools.find(x => x.id === tenant.students[0].schoolId).monthlyFee`), 300, "مالية الابنة بسعر مدرستها");
+  assert.strictEqual(run(`tenant.schools.find(x => x.id === tenant.students[1].schoolId).monthlyFee`), 350, "مالية الابن بسعر مدرسته");
+  // طفل طفولة مبكرة آخر من الجنس الآخر يقبل في الباص المختلط نفسه، وابتدائي لا يقبل
+  assert.strictEqual(run(`busGenderConflict(tenant, "b_early",
+    { firstName: "عمر", gender: "ذكر", stage: "طفولة مبكرة" }, "")`), "",
+    "جمع الجنسين مسموح لطلاب الطفولة المبكرة فقط");
+  assert(run(`busGenderConflict(tenant, "b_early",
+    { firstName: "نورة", gender: "أنثى", stage: "ابتدائي" }, "")`) !== "",
+    "طالبة ابتدائي لا تُجمع في باص الطفولة المبكرة");
+  console.log("✓ معالج ولي الأمر وقواعد الجنس: سلسلة كاملة بابنين ومنع باص مخالف");
+
+  // ترابط الواجهات والقواعد نصياً
+  assert(html.includes("parentWizardCard(profile,wizard)"), "المعالج يظهر قبل اختيار المدرسة والشركة");
+  assert(html.includes("اختيار المدرسة والشركة لكل ابن"), "اختيار مدرسة وشركة لكل ابن محفوظ");
+  assert(html.includes("busGenderConflict(t,busId,s,s.id)"), "الاعتماد يفرض قاعدة جنس الباص");
+  assert(html.includes("busGenderConflict(t,newBusId,candidate,id||\"\")"), "حفظ المشترك ونقله يفرض قاعدة جنس الباص");
+  assert(html.includes('["الجنس",s.gender||""]') && html.includes('["جوال تواصل الطفل",s.contactPhone||""]'),
+    "بطاقة الطالب بالجنس وجوال التواصل");
+  assert(html.includes("tenantParentProfiles(t)"), "نسخة المشترك تشمل ملفات أولياء أموره وأبناءهم");
+  assert(rules.includes("request.resource.data.gender in ['ذكر', 'أنثى']"), "قواعد Firestore تفرض جنس طلب ولي الأمر");
+  assert(rules.includes("'طفولة مبكرة', 'ابتدائي', 'متوسط', 'ثانوي', 'جامعة'"), "قواعد Firestore تفرض مرحلة الطالب");
+  console.log("✓ ترابط البيانات: معالج واعتماد وحفظ وبطاقة ونسخة احتياطية وقواعد");
+}

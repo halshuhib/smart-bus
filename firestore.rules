@@ -239,12 +239,17 @@ service cloud.firestore {
               && request.resource.data.source == 'parent'
               && request.resource.data.busId == ''
               && request.resource.data.exempt == false
-              && request.resource.data.permanentDiscountPct == 0);
+              && request.resource.data.permanentDiscountPct == 0
+              && request.resource.data.gender in ['ذكر', 'أنثى']
+              && request.resource.data.stage in ['طفولة مبكرة', 'ابتدائي', 'متوسط', 'ثانوي', 'جامعة']
+              && request.resource.data.contactPhone is string
+              && request.resource.data.contactPhone.size() >= 9);
         allow update: if isOwner() || isTenantAdmin(tenantId)
           || (isMyStudent(tenantId, studentId, resource.data)
               && request.resource.data.diff(resource.data).affectedKeys()
                    .hasOnly(['parentName', 'parentPhone', 'parentEmail', 'parentProfileId',
-                             'addressId', 'splShortAddress', 'homeLat', 'homeLng', 'photoUrl']));
+                             'addressId', 'splShortAddress', 'homeLat', 'homeLng', 'photoUrl',
+                             'firstName', 'gender', 'stage', 'contactPhone']));
         allow delete: if false;
       }
 

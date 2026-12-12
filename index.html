@@ -288,11 +288,129 @@ function buildParentProfilesFromStudents(tenants, existing){
   });
   profiles.forEach(prof=>{
     prof.addresses=prof.addresses||[];
+    prof.children=Array.isArray(prof.children)?prof.children:[];
+    prof.children.forEach(c=>{ c.photoUrl=safeImageUrl(c.photoUrl);
+      c.gender=CHILD_GENDERS.includes(c.gender)?c.gender:"";
+      c.stage=CHILD_STAGES.includes(c.stage)?c.stage:""; });
     const act=activeAddresses(prof);
     if(act.length && !act.some(a=>a.isDefault)) act[0].isDefault=true;
   });
+  (tenants||[]).forEach(t=>(t.students||[]).forEach(st=>{
+    const prof=profiles.find(x=>x.id===st.parentProfileId)
+      || profiles.find(x=>x.uid&&st.parentUid&&x.uid===st.parentUid);
+    if(!prof||!st.nationalId) return;
+    if(prof.children.some(c=>c.nationalId===st.nationalId)) return;
+    prof.children.push({id:uid("child"),nationalId:st.nationalId,
+      firstName:st.firstName||String(st.name||"").trim().split(/\s+/)[0]||"",
+      gender:st.gender||"",stage:st.stage||"",grade:st.grade||"",
+      contactPhone:st.contactPhone||"",photoUrl:st.photoUrl||"",addressId:st.addressId||""});
+  }));
   return profiles;
 }
+
+/*__GENDER_RULES_START__*/
+/* قواعد الجنس والمرحلة: الطفولة المبكرة مختلطة لجميع الأطفال،
+   وابتدائي ومتوسط وثانوي وجامعة منفصلة؛ فلا تظهر للابن إلا مدارس
+   مرحلته وجنسه (أو بنين وبنات في الطفولة المبكرة)، ولا يُجمع الجنسان
+   في الباص نفسه إلا إن كان جميعهم من الطفولة المبكرة. */
+const SCHOOL_STAGES=["طفولة مبكرة","ابتدائي","متوسط","ثانوي","جامعة","متعدد المراحل"];
+const CHILD_STAGES=["طفولة مبكرة","ابتدائي","متوسط","ثانوي","جامعة"];
+const CHILD_GENDERS=["ذكر","أنثى"];
+function isEarlyChildhoodStage(stage){ return stage==="طفولة مبكرة"||stage==="رياض أطفال"; }
+function schoolGenderGroup(childGender){ return childGender==="ذكر"?"بنين":childGender==="أنثى"?"بنات":""; }
+function normalizeContactPhone(v){
+  return String(v||"").trim()
+    .replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d))
+    .replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d))
+    .replace(/[\s\-()]/g,"");
+}
+function isValidContactPhone(v){
+  const p=normalizeContactPhone(v);
+  return /^(\+966|966|0)?5\d{8}$/.test(p) || /^\+\d{9,15}$/.test(p);
+}
+function childRecordComplete(child){
+  return !!child && isActive(child) && isValidNationalId(child.nationalId)
+    && !!String(child.firstName||"").trim()
+    && CHILD_GENDERS.includes(child.gender)
+    && CHILD_STAGES.includes(child.stage)
+    && isValidContactPhone(child.contactPhone);
+}
+function childMissingFields(child){
+  const missing=[];
+  if(!child || !isValidNationalId(child.nationalId)) missing.push("رقم هوية 10 أرقام");
+  if(!child || !String(child.firstName||"").trim()) missing.push("الاسم الأول");
+  if(!child || !CHILD_GENDERS.includes(child.gender)) missing.push("الجنس");
+  if(!child || !CHILD_STAGES.includes(child.stage)) missing.push("المرحلة");
+  if(!child || !isValidContactPhone(child.contactPhone)) missing.push("رقم جوال تواصل صحيح للطفل");
+  return missing;
+}
+function activeChildren(profile){ return activeOnly(profile?profile.children:[]); }
+/* معالج إكمال البيانات الإلزامي: لا اختيار مدرسة وشركة قبل اكتماله */
+function parentWizardState(profile){
+  const missing=[];
+  const def=profile?activeAddresses(profile).find(a=>a.isDefault):null;
+  const addressOk=!!(def && hasCoords(def));
+  if(!profile || !String(profile.name||"").trim()) missing.push("اسم ولي الأمر");
+  if(!profile || !isValidContactPhone(profile.phone)) missing.push("رقم جوال ولي الأمر");
+  if(!addressOk) missing.push("موقع السكن على الخريطة مع عنوان افتراضي");
+  const children=activeChildren(profile);
+  if(!children.length) missing.push("بيانات ابن واحد على الأقل");
+  children.forEach(c=>{ const m=childMissingFields(c);
+    if(m.length) missing.push("إكمال بيانات "+(c.firstName||"الابن")+": "+m.join("، ")); });
+  return {complete:missing.length===0,missing,addressOk,children,
+    childrenOk:children.length>0 && children.every(childRecordComplete)};
+}
+function stageMatchesSchool(schoolStage,childStage){
+  if(!schoolStage||!childStage) return false;
+  if(schoolStage==="متعدد المراحل") return true;
+  if(isEarlyChildhoodStage(schoolStage)&&isEarlyChildhoodStage(childStage)) return true;
+  return schoolStage===childStage;
+}
+function schoolMatchesChild(school,child){
+  if(!school||!child||!CHILD_GENDERS.includes(child.gender)) return false;
+  if(!stageMatchesSchool(school.stage,child.stage)) return false;
+  if(isEarlyChildhoodStage(child.stage))
+    return school.gender==="بنين وبنات" || school.gender===schoolGenderGroup(child.gender);
+  return school.gender===schoolGenderGroup(child.gender);
+}
+function schoolChildMismatchMessage(school,child){
+  if(schoolMatchesChild(school,child)) return "";
+  const who=(child&&child.firstName)||"الطالب";
+  if(isEarlyChildhoodStage(child&&child.stage))
+    return "مدرسة «"+((school&&school.name)||"")+"» لا تناسب "+who+"؛ الطفولة المبكرة مختلطة، فاختر مدرسة طفولة مبكرة (بنين وبنات) لمرحلته.";
+  return "مدرسة «"+((school&&school.name)||"")+"» لا تناسب "+who+"؛ مراحل ابتدائي ومتوسط وثانوي وجامعة منفصلة، فلا تظهر له إلا مدارس مرحلته ("+((child&&child.stage)||"غير محددة")+") وجنسه ("+schoolGenderGroup(child&&child.gender)+").";
+}
+/* منع جمع الجنسين في الباص نفسه إلا لطلاب الطفولة المبكرة جميعاً */
+function busGenderConflict(t,busId,candidate,excludeStudentId){
+  if(!busId) return "";
+  if(!candidate||!CHILD_GENDERS.includes(candidate.gender))
+    return "حدّد جنس الطالب (ذكر/أنثى) ومرحلته قبل تعيينه لباص؛ فالمراحل من ابتدائي إلى جامعة منفصلة ولا يُجمع الجنسان في الباص نفسه.";
+  const bus=activeOnly(t.buses).find(b=>b.id===busId);
+  const busSchool=bus?(t.schools||[]).find(x=>x.id===bus.schoolId):null;
+  if(busSchool && busSchool.stage!=="متعدد المراحل" && !schoolMatchesChild(busSchool,candidate))
+    return "هذا الباص مخصص لمدرسة «"+busSchool.name+"» ("+(busSchool.stage||"")+" · "+(busSchool.gender||"")+") ولا يناسب "+(candidate.firstName||"الطالب")+" ("+(candidate.stage||"")+" · "+(candidate.gender||"")+"); اختر باص مدرسته ومرحلته وجنسه.";
+  const occupants=approvedStudents(t).filter(x=>x.busId===busId && x.id!==excludeStudentId);
+  for(const occ of occupants){
+    if(!CHILD_GENDERS.includes(occ.gender))
+      return "على هذا الباص طالب لم يُحدد جنسه بعد؛ أكمل بياناته أولاً حتى يُتحقق من فصل الجنسين.";
+    if(occ.gender!==candidate.gender
+        && !(isEarlyChildhoodStage(candidate.stage)&&isEarlyChildhoodStage(occ.stage)))
+      return "لا يمكن جمع الجنسين في الباص نفسه إلا لطلاب الطفولة المبكرة؛ هذا الباص عليه "+(occ.gender==="ذكر"?"بنين":"بنات")+" من مرحلة "+(occ.stage||"غير محددة")+"، فاختر باصاً ل"+(candidate.gender==="ذكر"?"لبنين":"لبنات")+" مرحلة "+(candidate.stage||"")+".";
+  }
+  return "";
+}
+function busGenderStageLabel(t,bus){
+  if(!bus) return "";
+  const school=(t.schools||[]).find(x=>x.id===bus.schoolId);
+  if(school&&(school.stage||school.gender)) return (school.stage||"")+" · "+(school.gender||"");
+  const occ=approvedStudents(t).filter(x=>x.busId===bus.id);
+  if(!occ.length) return "بلا طلاب بعد";
+  if(occ.every(x=>isEarlyChildhoodStage(x.stage))) return "طفولة مبكرة · بنين وبنات";
+  const genders=[...new Set(occ.map(x=>schoolGenderGroup(x.gender)).filter(Boolean))];
+  const stages=[...new Set(occ.map(x=>x.stage).filter(Boolean))];
+  return stages.join("، ")+" · "+genders.join("، ");
+}
+/*__GENDER_RULES_END__*/
 
 function normalizeSchoolName(v){ return String(v||"").trim().replace(/\s+/g," ").replace(/[إأآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/[ً-ٰٟ]/g,""); }
 /* ---------- سجل المدارس المشترك على مستوى المنصة ----------
@@ -338,24 +456,25 @@ function findSchoolDuplicates(candidate,excludeRefId){
     .filter(x=>x.sameName || (x.distanceKm!==null && x.distanceKm<=0.3))
     .sort((a,b)=>(b.sameName-a.sameName)||((a.distanceKm??99)-(b.distanceKm??99)));
 }
-function companiesServingSchool(ref){
+function companiesServingSchool(ref,child){
   const out=[];
   if(!ref || ref.archived || ref.mergedInto) return out;
   activeOnly(state.tenants).forEach(t=>activeOnly(t.schools).forEach(school=>{
-    if(schoolMatchesReference(school,ref)) out.push({tenant:t,school,monthlyFee:clampMoney(school.monthlyFee)});
+    if(schoolMatchesReference(school,ref)&&(!child||schoolMatchesChild(school,child)))
+      out.push({tenant:t,school,monthlyFee:clampMoney(school.monthlyFee)});
   }));
   return out.sort((a,b)=>a.monthlyFee-b.monthlyFee);
 }
-function nearbyReferenceSchools(profile,radiusKm){
+function nearbyReferenceSchools(profile,radiusKm,child){
   const def=profile?defaultAddress(profile):null;
   if(!hasCoords(def)) return {origin:null,list:[]};
   const r=parseFloat(radiusKm)||5;
-  const list=activeRegistrySchools().filter(x=>hasCoords(x))
+  const list=activeRegistrySchools().filter(x=>hasCoords(x)&&(!child||schoolMatchesChild(x,child)))
     .map(x=>Object.assign({},x,{distanceKm:haversine(finiteCoord(def.lat),finiteCoord(def.lng),x.lat,x.lng)}))
     .filter(x=>x.distanceKm<=r).sort((a,b)=>a.distanceKm-b.distanceKm);
   return {origin:def,list};
 }
-let parentRadiusKm=5, parentSelectedRefId="", parentSelectedTenantId="";
+let parentRadiusKm=5, parentSelectedRefId="", parentSelectedTenantId="", parentSelectedChildId="";
 let catalogQuery="", catalogCity="", catalogGender="", catalogStage="", catalogLimit=50, catalogSearchTimer=null;
 let parentNearbyLimit=50;
 function coordAccuracyLabel(x){
@@ -384,7 +503,7 @@ function referenceSchoolsPanel(t){
       <input id="catalogQuery" class="inp" placeholder="ابحث باسم المدرسة…" value="${esc(catalogQuery)}" oninput="catalogSearchDebounced(this.value)">
       <select id="catalogCity" class="inp"><option value="">كل المدن</option>${cities.map(c=>`<option ${c===catalogCity?"selected":""}>${esc(c)}</option>`).join("")}</select>
       <select id="catalogGender" class="inp"><option value="">بنين وبنات</option>${["بنين","بنات","بنين وبنات"].map(c=>`<option ${c===catalogGender?"selected":""}>${c}</option>`).join("")}</select>
-      <select id="catalogStage" class="inp"><option value="">كل المراحل</option>${["رياض أطفال","ابتدائي","متوسط","ثانوي","متعدد المراحل"].map(c=>`<option ${c===catalogStage?"selected":""}>${c}</option>`).join("")}</select>
+      <select id="catalogStage" class="inp"><option value="">كل المراحل</option>${SCHOOL_STAGES.concat(["رياض أطفال"]).map(c=>`<option ${c===catalogStage?"selected":""}>${c}</option>`).join("")}</select>
     </div>
     <button class="btn2 !py-1 text-sm mb-3" onclick="applyCatalogFilters()">بحث وتصفية</button>
     <span class="text-xs text-slate-400">المعروض: ${Math.min(catalogLimit,list.length)} من ${list.length}</span>
@@ -522,7 +641,7 @@ function confirmMergeRegistrySchool(targetId){
   if(!platformEditGuard()) return;
   const source=referenceSchoolById(mergeSourceRefId), target=referenceSchoolById(targetId);
   if(!source||!target) return;
-  if(!confirm("دمج «"+source.name+"» في «"+target.name+"»؟ تنتقل تفعيلات الشركات إليها وتُؤرشف المكررة دون حذف.")) return;
+  if(!confirm("دمج «"+source.name+"» في «"+target.name+"»؟ تنتقل تفعيلات الشركات إليها وتُؤرشف المكررة دون حذف. إن اختلفت مرحلة الباقية أو جنسها عن المكررة فراجع طلابها وباصاتها بعد الدمج.")) return;
   const r=mergeRegistrySchools(mergeSourceRefId,targetId);
   if(!r.ok){ alert("تعذر الدمج؛ تحقق من المدرستين."); return; }
   save(); closeModal(); render();
@@ -603,6 +722,8 @@ function normalizeState(){
       s.photoUrl=safeImageUrl(s.photoUrl); s.permanentDiscountPct=clampPct(s.permanentDiscountPct);
       if(s.status==="approved" && !s.busId) s.status="awaiting_bus";
       s.nationalId=s.nationalId||""; s.firstName=s.firstName||String(s.name||"").trim().split(/\s+/)[0]||"";
+      s.gender=CHILD_GENDERS.includes(s.gender)?s.gender:""; s.stage=CHILD_STAGES.includes(s.stage)?s.stage:"";
+      s.contactPhone=s.contactPhone||"";
       s.parentProfileId=s.parentProfileId||""; s.addressId=s.addressId||""; s.splShortAddress=s.splShortAddress||""; });
     (t.drivers||[]).forEach(d=>{ d.photoUrl=safeImageUrl(d.photoUrl); d.status=d.status||"نشط"; });
     (t.schools||[]).forEach(sc=>{ sc.city=sc.city||""; sc.gender=sc.gender||""; sc.stage=sc.stage||""; sc.monthlyFee=clampMoney(sc.monthlyFee);
@@ -823,7 +944,8 @@ function writeAllowedByKeys(path,data,prev,ctx){
     return only(["liveLat","liveLng","liveAt"]);
   if(ctx.role==="parent"&&seg[2]==="students")
     return only(["parentName","parentPhone","parentEmail","parentProfileId",
-      "addressId","splShortAddress","homeLat","homeLng","photoUrl"]);
+      "addressId","splShortAddress","homeLat","homeLng","photoUrl",
+      "firstName","gender","stage","contactPhone"]);
   return true;
 }
 /*__CLOUD_ADAPTERS_END__*/
@@ -1138,9 +1260,14 @@ function download(name, content, type){
   a.href=URL.createObjectURL(new Blob([content],{type:type||"application/json"}));
   a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
 }
+function tenantParentProfiles(t){
+  const ids=new Set((t.students||[]).map(x=>x.parentProfileId).filter(Boolean));
+  const uids=new Set((t.students||[]).map(x=>x.parentUid).filter(Boolean));
+  return (state.parentProfiles||[]).filter(x=>x.tenantId===t.id||ids.has(x.id)||(x.uid&&uids.has(x.uid)));
+}
 function backupTenant(id){
   const t=state.tenants.find(x=>x.id===id); if(!t) return;
-  download(`smart-bus-tenant-${id}-${today()}.json`, JSON.stringify({format:"smart-bus-tenant-backup",version:1,exportedAt:new Date().toISOString(),tenant:t,schoolRegistry:state.schoolRegistry||[],schoolRegistryOverrides:state.schoolRegistryOverrides||{}},null,2));
+  download(`smart-bus-tenant-${id}-${today()}.json`, JSON.stringify({format:"smart-bus-tenant-backup",version:1,exportedAt:new Date().toISOString(),tenant:t,parentProfiles:tenantParentProfiles(t),schoolRegistry:state.schoolRegistry||[],schoolRegistryOverrides:state.schoolRegistryOverrides||{}},null,2));
   state.lastBackupAt=new Date().toISOString(); try{localStorage.setItem("smartBusLastBackupAt",state.lastBackupAt);}catch(e){} save(); render();
 }
 function backupAll(){
@@ -1160,7 +1287,7 @@ async function backupEncrypted(scope, tenantId){
   if(!password||password.length<8){ alert("أُلغي: كلمة المرور قصيرة."); return; }
   const payload = scope==="all"
     ? {format:"smart-bus-full-backup",version:1,exportedAt:new Date().toISOString(),state}
-    : {format:"smart-bus-tenant-backup",version:1,exportedAt:new Date().toISOString(),tenant:state.tenants.find(t=>t.id===tenantId),schoolRegistry:state.schoolRegistry||[],schoolRegistryOverrides:state.schoolRegistryOverrides||{}};
+    : {format:"smart-bus-tenant-backup",version:1,exportedAt:new Date().toISOString(),tenant:state.tenants.find(t=>t.id===tenantId),parentProfiles:tenantParentProfiles(state.tenants.find(t=>t.id===tenantId)||{students:[]}),schoolRegistry:state.schoolRegistry||[],schoolRegistryOverrides:state.schoolRegistryOverrides||{}};
   const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
   const key=await deriveKey(password,salt);
   const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(payload)));
@@ -1216,6 +1343,7 @@ function validateBackupData(data){
   if(data.format==="smart-bus-tenant-backup"){
     if(!validTenantShape(data.tenant)) return "بيانات المشترك في النسخة تالفة البنية.";
     if(data.schoolRegistry!==undefined && !Array.isArray(data.schoolRegistry)) return "سجل المدارس في النسخة تالف.";
+    if(data.parentProfiles!==undefined && !Array.isArray(data.parentProfiles)) return "ملفات أولياء الأمور في النسخة تالفة.";
     return "";
   }
   return "ملف غير معروف؛ ليس نسخة احتياطية من حافلتي الذكية.";
@@ -1263,6 +1391,10 @@ async function restoreBackup(event){
         const cur=state.schoolRegistry.find(y=>(y.refId||y.id)===id);
         if(cur) Object.assign(cur,x); else state.schoolRegistry.push(x); });
       state.schoolRegistryOverrides=Object.assign({},state.schoolRegistryOverrides||{},data.schoolRegistryOverrides||{});
+      state.parentProfiles=state.parentProfiles||[];
+      (data.parentProfiles||[]).forEach(x=>{
+        const cur=state.parentProfiles.find(y=>y.id===x.id||(x.uid&&y.uid===x.uid));
+        if(cur) Object.assign(cur,x); else state.parentProfiles.push(x); });
     }
     normalizeState(); selectedAcademicYearId=state.settings.currentAcademicYearId; currentTenantId=(activeOnly(state.tenants)[0]||{}).id||null; save(); render();
     alert("تمت الاستعادة بنجاح.");
@@ -1291,7 +1423,21 @@ function archiveEntity(kind,id,tenantId){
   const platformKind=["tenant","plan","ad","subscription"].includes(kind);
   if(!(platformKind?platformEditGuard():editGuard(found.tenant))) return;
   if(!item||item.archived) return;
-  if(!confirm(`أرشفة «${archiveLabel(item)}»؟ سيختفي من القوائم النشطة ويبقى محفوظاً في قسم المؤرشفة وقابلاً للاستعادة، ولن تُحذف بياناته.`)) return;
+  let linkedWarning="";
+  if(found.tenant&&kind==="bus"){
+    const n=approvedStudents(found.tenant).filter(x=>x.busId===id).length;
+    if(n) linkedWarning="\nتنبيه: على هذا الباص "+n+" طالب معتمد؛ سيختفي من المسار والحضور حتى تعيّن لهم باصاً متوافقاً أو تستعيده.";
+  }
+  if(found.tenant&&kind==="school"){
+    const n=activeOnly(found.tenant.students).filter(x=>x.schoolId===id).length;
+    const b=activeOnly(found.tenant.buses).filter(x=>x.schoolId===id).length;
+    if(n||b) linkedWarning="\nتنبيه: مرتبط بهذه المدرسة "+n+" طالب و"+b+" باص؛ ستبقى بياناتهم وماليتهم محفوظة ولن تظهر المدرسة لاختيارات جديدة.";
+  }
+  if(found.tenant&&kind==="driver"){
+    const b=activeOnly(found.tenant.buses).find(x=>x.driverId===id);
+    if(b) linkedWarning="\nتنبيه: هذا السائق معيّن للباص "+b.plate+"؛ عيّن سائقاً آخر للباص بعد أرشفته.";
+  }
+  if(!confirm(`أرشفة «${archiveLabel(item)}»؟ سيختفي من القوائم النشطة ويبقى محفوظاً في قسم المؤرشفة وقابلاً للاستعادة، ولن تُحذف بياناته.${linkedWarning}`)) return;
   item.archived=true; item.archivedAt=new Date().toISOString();
   if(kind==="ad"||kind==="tenantAd") item.active=false;
   if(kind==="tenant" && currentTenantId===id) currentTenantId=(activeOnly(state.tenants)[0]||{}).id||null;
@@ -1377,7 +1523,7 @@ function migrateTenantYear(id){
   migrateOneTenant(t,newStart,newEnd);
   selectedAcademicYearId=t.currentAcademicYearId;
   save(); render();
-  alert("تم الترحيل للسنة الدراسية القادمة، وبيانات السنة المنتهية محفوظة في قسم المؤرشفة.");
+  alert("تم الترحيل للسنة الدراسية القادمة، وبيانات السنة المنتهية محفوظة في قسم المؤرشفة. راجع مراحل الطلاب والأبناء فقد تتغير في السنة الجديدة (مثلاً من طفولة مبكرة إلى ابتدائي) قبل تعيين الباصات.");
 }
 function migrateAllTenantsYear(){
   if(!platformEditGuard()) return;
@@ -1398,7 +1544,7 @@ function migrateAllTenantsYear(){
   state.settings.schoolYearStart=newStart; state.settings.schoolYearEnd=newEnd;
   selectedAcademicYearId=state.settings.currentAcademicYearId;
   save(); render();
-  alert("تم ترحيل جميع المشتركين النشطين للسنة الدراسية القادمة.");
+  alert("تم ترحيل جميع المشتركين النشطين للسنة الدراسية القادمة. راجع مراحل الطلاب والأبناء فقد تتغير في السنة الجديدة قبل تعيين الباصات.");
 }
 function yearArchivesPanel(t){
   const list=(t.yearArchives||[]).slice().reverse();
@@ -1850,6 +1996,7 @@ function viewTenant(){
     <button class="btn" onclick="editBus()">+ باص</button></div>
     ${activeOnly(t.buses).map(b=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
       <span class="font-bold text-white">${esc(b.plate)}</span><span>سعة ${b.capacity} · مشغول ${busOccupancy(t,b.id)} · مقاعد متبقية ${busSeatsLeft(t,b)}</span>
+      <span>${esc(busGenderStageLabel(t,b))}</span>
       <span>${esc((t.schools.find(s=>s.id===b.schoolId)||{}).name||"")}</span>
       <span>${esc((t.drivers.find(d=>d.id===b.driverId)||{}).name||"بلا سائق")}</span>
       <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editBus('${b.id}')">تعديل</button>${archiveBtn("bus",b.id,t.id)}</span></div>`).join("")}</div>
@@ -1865,11 +2012,12 @@ function viewTenant(){
     <p class="text-xs text-slate-400 mb-2">الطالب المعلّق لا يظهر في المسارات والحضور والمالية قبل اعتمادك، ولا يُعتمد قبل اختيار باص فيه مقعد متاح. الرفض يكون بالأرشفة دون حذف.</p>
     ${pendingStudents(t).map(s=>`<div class="flex flex-wrap items-center justify-between gap-2 border-t border-amber-700/60 py-2 text-sm">
       <span class="flex items-center gap-2">${personAvatar(s.name,s.photoUrl,"w-10 h-10")}<span><b class="text-white">${esc(s.name)}</b>
-      <span class="block text-xs text-slate-400">${esc(s.grade||"")} · ${esc((t.schools.find(x=>x.id===s.schoolId)||{}).name||"")} · ولي الأمر: ${esc(s.parentName)} <span dir="ltr">${esc(s.parentPhone)}</span></span></span></span>
+      <span class="block text-xs text-slate-400">${esc(s.gender||"الجنس غير محدد")} · ${esc(s.stage||"المرحلة غير محددة")}${s.grade?" · "+esc(s.grade):""} · ${esc((t.schools.find(x=>x.id===s.schoolId)||{}).name||"")} · جوال التواصل <span dir="ltr">${esc(s.contactPhone||"—")}</span> · ولي الأمر: ${esc(s.parentName)} <span dir="ltr">${esc(s.parentPhone)}</span></span></span></span>
       <span class="flex flex-wrap gap-2 items-center">
         <select id="approveBus-${esc(s.id)}" class="inp !w-auto !py-1" aria-label="تعيين باص عند الاعتماد">
           <option value="">اختر باصاً للاعتماد</option>${activeOnly(t.buses).map(b=>{const left=busSeatsLeft(t,b,s.id);
-            return `<option value="${esc(b.id)}" ${left<=0?"disabled":""}>${esc(b.plate)} — مقاعد متبقية ${left}${left<=0?" (ممتلئ)":""}</option>`;}).join("")}
+            const gc=busGenderConflict(t,b.id,s,s.id);
+            return `<option value="${esc(b.id)}" ${left<=0||gc?"disabled":""}>${esc(b.plate)} — مقاعد متبقية ${left}${left<=0?" (ممتلئ)":gc?" (لا يجمع الجنسين)":""}</option>`;}).join("")}
         </select>
         <button class="btn !py-1 text-xs" onclick="approveStudent('${esc(s.id)}')">اعتماد</button>
         <button class="btn2 !py-1 text-xs" onclick="editStudent('${esc(s.id)}')">مراجعة وتعديل</button>
@@ -2174,7 +2322,7 @@ function routePanel(t){
       ${route.stops.map((s,i)=>`<li>${i+1}. ${esc(s.label)}${hasCoords(r.schoolPt)?` <span class="text-slate-500">(${haversine(r.schoolPt.lat,r.schoolPt.lng,s.lat,s.lng).toFixed(1)} كم عن المدرسة)</span>`:""}</li>`).join("")}
       <li>🏫 ${esc(to)}</li></ol></div>`;
   return `<div class="card">
-    <h3 class="font-black text-white mb-3">مسار الباص ${esc(bus.plate)} — أسرع ترتيب جمع وتوصيل</h3>
+    <h3 class="font-black text-white mb-3">مسار الباص ${esc(bus.plate)} (${esc(busGenderStageLabel(t,bus))}) — أسرع ترتيب جمع وتوصيل</h3>
     <div id="map"></div>
     <div id="mapFallback" class="hidden text-sm text-amber-300 mt-2">تعذر تحميل الخريطة؛ قائمة المحطات التالية بديل كامل.</div>
     <div class="grid md:grid-cols-2 gap-4 mt-4">
@@ -2246,8 +2394,10 @@ function viewDriver(){
   <div class="card">
     <h3 class="font-black text-white mb-3">ركوب الطلاب اليوم ${day} — ركب ${students.filter(s=>att[s.id]).length} من ${students.length}</h3>
     ${students.map(s=>`<div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700 py-2">
-      <span class="font-bold text-white">${esc(s.name)}</span>
+      <span><span class="font-bold text-white">${esc(s.name)}</span>
+      <span class="block text-xs text-slate-400">${esc(s.gender||"")} · ${esc(s.stage||"")}${s.grade?" · "+esc(s.grade):""} · جوال التواصل <span dir="ltr">${esc(s.contactPhone||"—")}</span></span></span>
       <span class="flex gap-2">
+        ${s.contactPhone?`<a class="btn2 !py-1 text-xs" href="tel:${esc(s.contactPhone)}">اتصال بالطفل</a>`:""}
         <a class="btn2 !py-1 text-xs" href="tel:${esc(s.parentPhone)}">اتصال بولي الأمر</a>
         <a class="btn2 !py-1 text-xs" target="_blank" rel="noopener" href="https://wa.me/${esc(String(s.parentPhone).replace(/\D/g,"").replace(/^0/,"966"))}">واتساب</a>
         ${hasCoords({lat:s.homeLat,lng:s.homeLng})?`<a class="btn2 !py-1 text-xs" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${finiteCoord(s.homeLat)},${finiteCoord(s.homeLng)}">توجيه</a>`:`<span class="text-xs text-amber-300">لا إحداثيات للمنزل بعد</span>`}
@@ -2317,6 +2467,120 @@ function addressSummary(a){
   if(a.isDefault) parts.push("الافتراضي");
   return parts.join(" · ");
 }
+
+/* ---------- أبناء ولي الأمر ومعالج إكمال البيانات الإلزامي ---------- */
+function parentChildrenListHtml(profile){
+  const act=activeChildren(profile), arch=archivedOnly(profile?profile.children:[]);
+  return `<div class="space-y-2">
+    ${act.map(c=>{const miss=childMissingFields(c);return `<div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/60 border ${miss.length?"border-amber-600/60":"border-slate-700"} rounded-xl p-3 text-sm">
+      <span class="flex items-center gap-2">${personAvatar(c.firstName,c.photoUrl,"w-10 h-10")}
+      <span><b class="text-white">${esc(c.firstName||"ابن")}</b>
+      <span class="block text-xs text-slate-400">${esc(c.gender||"الجنس غير محدد")} · ${esc(c.stage||"المرحلة غير محددة")}${c.grade?" · "+esc(c.grade):""} · هوية <span dir="ltr">${esc(c.nationalId||"—")}</span> · جوال التواصل <span dir="ltr">${esc(c.contactPhone||"—")}</span></span>
+      ${miss.length?`<span class="block text-xs text-amber-300">ينقص: ${esc(miss.join("، "))}</span>`:'<span class="block text-xs text-emerald-300">بيانات مكتملة ✓</span>'}</span></span>
+      <span class="flex gap-2"><button class="btn2 !py-1 text-xs" onclick="editParentChild('${esc(c.id)}')">تعديل</button>
+      <button class="btnArchive !py-1 !px-2 text-xs" onclick="archiveParentChild('${esc(c.id)}')">أرشفة</button></span>
+    </div>`;}).join("")||'<p class="text-sm text-amber-300">لا أبناء محفوظين بعد؛ أضف ابنك الأول.</p>'}
+    ${arch.length?`<p class="text-xs text-slate-500 mt-2">أبناء مؤرشفون: ${arch.map(c=>`${esc(c.firstName||"ابن")} <button class="btn2 !py-0 !px-2 text-xs" onclick="restoreParentChild('${esc(c.id)}')">استعادة</button>`).join(" · ")}</p>`:""}
+  </div>`;
+}
+function parentWizardCard(profile,wizard){
+  const step=(ok,title,body)=>`<div class="border ${ok?"border-emerald-700/60":"border-amber-600/60"} rounded-xl p-3">
+    <h4 class="font-black text-white">${ok?"✓":"○"} ${title}</h4><div class="mt-2">${body}</div></div>`;
+  return `<div class="card border-amber-600/60">
+    <h3 class="font-black text-white mb-1">أكمل بياناتك أولاً</h3>
+    <p class="text-xs text-slate-400 mb-3">بعد أول دخول يلزم إكمال موقع السكن وبيانات أبنائك قبل اختيار المدرسة والشركة؛ تُحفظ في حسابك مرة واحدة وتُستخدم لكل ابن دون إعادة إدخال. الصور اختيارية.</p>
+    <div class="space-y-3">
+    ${step(!!profile&&!!String(profile.name||"").trim()&&isValidContactPhone(profile.phone),"١) بيانات ولي الأمر",
+      profile?`<p class="text-sm text-slate-300">${esc(profile.name||"")} · <span dir="ltr">${esc(profile.phone||"")}</span></p>
+      <button class="btn2 !py-1 text-sm mt-2" onclick="editParentProfile()">✏️ تعديل بياناتي</button>`
+      :`<button class="btn !py-1 text-sm" onclick="editParentProfile()">إنشاء بياناتي</button>`)}
+    ${step(wizard.addressOk,"٢) موقع السكن على الخريطة والعنوان الافتراضي",
+      `<p class="text-sm ${wizard.addressOk?"text-emerald-300":"text-amber-300"}">${wizard.addressOk?"عنوانك الافتراضي محدد على الخريطة ✓":"حدّد بيتك بدبوس على الخريطة واجعله عنوانك الافتراضي؛ يرتبط به أبناؤك ويصلهم الباص وتظهر المدارس القريبة."}</p>
+      <span class="flex flex-wrap gap-2 mt-2"><button class="btn2 !py-1 text-sm" onclick="editParentAddress('')">📍 إضافة موقع السكن من الخريطة</button>
+      <button class="btn2 !py-1 text-sm" onclick="editParentProfile()">عناويني والافتراضي</button></span>`)}
+    ${step(wizard.childrenOk,"٣) بيانات الأبناء",
+      `<p class="text-xs text-slate-400 mb-2">لكل ابن: رقم هوية 10 أرقام، الاسم الأول، الجنس، المرحلة، رقم جوال تواصل للطفل، والصورة اختيارية. الطفولة المبكرة مختلطة، وابتدائي ومتوسط وثانوي وجامعة منفصلة.</p>
+      ${profile?parentChildrenListHtml(profile):""}
+      <button class="btn !py-1 text-sm mt-2" onclick="editParentChild('')">＋ إضافة ابن</button>`)}
+    </div>
+    <p class="text-sm text-amber-300 mt-3">المتبقي قبل اختيار المدرسة والشركة: ${esc(wizard.missing.join("؛ "))}</p>
+  </div>`;
+}
+function editParentChild(id){
+  const profile=ensureParentProfile(tenant());
+  const c=activeChildren(profile).find(x=>x.id===id)
+    || {id:"",nationalId:"",firstName:"",gender:"",stage:"",grade:"",contactPhone:"",photoUrl:"",addressId:""};
+  const def=defaultAddress(profile);
+  openModal(id?"تعديل بيانات الابن":"إضافة ابن",`<form onsubmit="saveParentChild(event,'${esc(id||"")}')" class="space-y-3">
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="lbl">رقم هوية الطالب (10 أرقام)</label><input required class="inp" name="nationalId" dir="ltr" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" value="${esc(c.nationalId||"")}" placeholder="1xxxxxxxxx"></div>
+      ${field("الاسم الأول","firstName",c.firstName||"","text","required placeholder='مثال: سارة'")}
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="lbl">الجنس</label><select required class="inp" name="gender"><option value="">اختر الجنس</option>${CHILD_GENDERS.map(g=>`<option ${g===c.gender?"selected":""}>${g}</option>`).join("")}</select></div>
+      <div><label class="lbl">المرحلة</label><select required class="inp" name="stage"><option value="">اختر المرحلة</option>${CHILD_STAGES.map(g=>`<option ${g===c.stage?"selected":""}>${g}</option>`).join("")}</select></div>
+    </div>
+    <p class="text-xs text-slate-500">الجنس مرتبط بنوع المدرسة: الطفولة المبكرة مختلطة لجميع الأطفال، وابتدائي ومتوسط وثانوي وجامعة منفصلة، فلا تظهر للابن إلا مدارس مرحلته وجنسه.</p>
+    <div class="grid grid-cols-2 gap-3">
+      ${field("الصف (اختياري)","grade",c.grade||"","text","placeholder='مثال: الرابع الابتدائي'")}
+      <div><label class="lbl">رقم جوال التواصل للطفل</label><input required class="inp" name="contactPhone" dir="ltr" inputmode="tel" value="${esc(c.contactPhone||"")}" placeholder="05xxxxxxxx"></div>
+    </div>
+    <div><label class="lbl">عنوان الطفل (يُربط بالافتراضي، ويمكن اختيار بيت آخر)</label>
+      <select class="inp" name="addressId">${activeAddresses(profile).map(a=>`<option value="${esc(a.id)}" ${a.id===(c.addressId||(def&&def.id))?"selected":""}>${esc(addressSummary(a))}</option>`).join("")}</select>
+      ${activeAddresses(profile).length?"":'<p class="text-xs text-amber-300 mt-1">لا عنوان محفوظ بعد؛ أكمل موقع السكن أولاً.</p>'}</div>
+    ${personPhotoField(c.photoUrl||"")}
+    <button class="btn w-full">حفظ بيانات الابن</button></form>`);
+}
+function saveParentChild(e,id){
+  e.preventDefault(); if(!platformEditGuard()) return; const f=new FormData(e.target);
+  const profile=ensureParentProfile(tenant());
+  const data={nationalId:String(f.get("nationalId")||"").trim(),
+    firstName:String(f.get("firstName")||"").trim(),gender:f.get("gender")||"",
+    stage:f.get("stage")||"",grade:String(f.get("grade")||"").trim(),
+    contactPhone:normalizeContactPhone(f.get("contactPhone")),
+    addressId:f.get("addressId")||"",photoUrl:safeImageUrl(f.get("photoUrl"))};
+  if(String(f.get("photoUrl")||"").trim() && !data.photoUrl){
+    alert("رابط الصورة يجب أن يكون https:// أو صورة مرفوعة من الجهاز."); return; }
+  const miss=childMissingFields(data);
+  if(miss.length){ alert("أكمل بيانات الابن: "+miss.join("، ")+"."); return; }
+  if(activeChildren(profile).some(c=>c.id!==id&&c.nationalId===data.nationalId)){
+    alert("يوجد ابن محفوظ بنفس رقم الهوية في حسابك."); return; }
+  profile.children=profile.children||[];
+  let child;
+  if(id){ child=profile.children.find(x=>x.id===id); if(!child) return; Object.assign(child,data); }
+  else { child=Object.assign({id:uid("child")},data); profile.children.push(child); parentSelectedChildId=child.id; }
+  const addr=activeAddresses(profile).find(a=>a.id===data.addressId)||defaultAddress(profile);
+  state.tenants.forEach(tt=>(tt.students||[]).forEach(st=>{
+    if(st.nationalId===data.nationalId&&(st.parentProfileId===profile.id
+        ||(profile.uid&&st.parentUid===profile.uid)
+        ||(profile.email&&st.parentEmail&&st.parentEmail.toLowerCase()===profile.email.toLowerCase()))){
+      st.firstName=data.firstName; st.name=data.firstName; st.gender=data.gender;
+      st.stage=data.stage; st.grade=data.grade; st.contactPhone=data.contactPhone;
+      st.photoUrl=data.photoUrl;
+      if(addr){ st.addressId=addr.id; st.splShortAddress=addr.splShortAddress||"";
+        st.homeLat=hasCoords(addr)?finiteCoord(addr.lat):null;
+        st.homeLng=hasCoords(addr)?finiteCoord(addr.lng):null; }
+    }}));
+  save(); closeModal(); render();
+  alert("حُفظت بيانات "+data.firstName+" في حسابك.");
+}
+function archiveParentChild(id){
+  if(!platformEditGuard()) return;
+  const profile=ensureParentProfile(tenant());
+  const c=(profile.children||[]).find(x=>x.id===id); if(!c||c.archived) return;
+  if(!confirm("أرشفة بيانات «"+(c.firstName||"الابن")+"»؟ ستختفي من اختيارات التسجيل وتبقى محفوظة قابلة للاستعادة دون حذف، ولا تتأثر طلباته المسجلة.")) return;
+  c.archived=true; c.archivedAt=new Date().toISOString();
+  if(parentSelectedChildId===id) parentSelectedChildId="";
+  save(); render();
+}
+function restoreParentChild(id){
+  if(!platformEditGuard()) return;
+  const profile=ensureParentProfile(tenant());
+  const c=(profile.children||[]).find(x=>x.id===id); if(!c) return;
+  c.archived=false; c.restoredAt=new Date().toISOString();
+  save(); render();
+}
+
 function viewParent(){
   // قاعدة جديدة بلا شركات بعد: ولي الأمر يكمل ملفه وعنوانه، وتظهر المدارس والشركات عند إضافتها.
   const t=tenant()||newTenant("","","","","","");
@@ -2343,14 +2607,20 @@ function viewParent(){
     <p class="text-xs text-slate-400 mb-3">أدخل بياناتك وعنوانك مرة واحدة عند إنشاء حسابك، وبعدها تُستخدم تلقائياً عند تسجيل كل ابن دون إعادة إدخال.</p>
     <button class="btn" onclick="editParentProfile()">إنشاء بياناتي وعنواني</button>
   </div>`;
-  const nearby=profile?nearbyReferenceSchools(profile,parentRadiusKm):{origin:null,list:[]};
-  const selectedRef=referenceSchoolById(parentSelectedRefId);
-  const serving=selectedRef?companiesServingSchool(selectedRef):[];
+  const wizard=parentWizardState(profile);
+  if(!activeChildren(profile).some(c=>c.id===parentSelectedChildId))
+    parentSelectedChildId=(activeChildren(profile)[0]||{}).id||"";
+  const selectedChild=activeChildren(profile).find(c=>c.id===parentSelectedChildId)||null;
+  const nearby=(profile&&wizard.complete)?nearbyReferenceSchools(profile,parentRadiusKm,selectedChild):{origin:null,list:[]};
+  let selectedRef=referenceSchoolById(parentSelectedRefId);
+  if(selectedRef&&selectedChild&&!schoolMatchesChild(selectedRef,selectedChild)){
+    selectedRef=null; parentSelectedRefId=""; parentSelectedTenantId=""; }
+  const serving=selectedRef?companiesServingSchool(selectedRef,selectedChild):[];
   if(parentSelectedTenantId && !serving.some(x=>x.tenant.id===parentSelectedTenantId)) parentSelectedTenantId="";
   const chosen=serving.find(x=>x.tenant.id===parentSelectedTenantId)||null;
   const nearbyHtml = !profile ? "" : `<div class="mb-4">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-      <h4 class="font-black text-white">١) اختر مدرسة ابنك القريبة منك</h4>
+      <h4 class="font-black text-white">١) اختر مدرسة ${esc(selectedChild?selectedChild.firstName:"ابنك")} القريبة منك (${esc(selectedChild?selectedChild.stage+" · "+selectedChild.gender:"")})</h4>
       <label class="text-xs text-slate-400">نطاق البحث
         <select class="inp !w-auto !py-1" onchange="parentRadiusKm=parseFloat(this.value)||5;parentNearbyLimit=50;render()">
           ${[5,10,25,100].map(r=>`<option value="${r}" ${parentRadiusKm===r?"selected":""}>قطر ${r} كم</option>`).join("")}
@@ -2358,7 +2628,7 @@ function viewParent(){
     </div>
     ${!nearby.origin?'<p class="text-sm text-amber-300">حدّد عنوان بيتك الافتراضي على الخريطة أولاً من «تعديل بياناتي وعناويني» لتظهر المدارس القريبة منك بحدود قطر 5 كم.</p>'
     : nearby.list.length?`<div class="space-y-1 max-h-72 overflow-y-auto">${nearby.list.slice(0,parentNearbyLimit).map(x=>{
-        const comps=companiesServingSchool(x);
+        const comps=companiesServingSchool(x,selectedChild);
         return `<div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700 py-2 text-sm">
           <span><b class="text-white">${esc(x.name)}</b>
           <span class="block text-xs text-slate-400">${esc(x.city)}${x.district?" · حي "+esc(x.district):""} · ${esc(x.gender||"غير محدد")} · ${esc(x.stage||"غير محدد")} · على بعد ${x.distanceKm.toFixed(1)} كم تقريباً · ${coordAccuracyLabel(x)}</span></span>
@@ -2368,7 +2638,7 @@ function viewParent(){
           </span></div>`;}).join("")}
       ${nearby.list.length>parentNearbyLimit?`<button type="button" class="btn2 !py-1 text-sm mt-2" onclick="parentNearbyLimit+=50;render()">عرض المزيد (${nearby.list.length-parentNearbyLimit} مدرسة متبقية)</button>`:""}
       </div>`
-    :`<p class="text-sm text-amber-300">لا مدارس في السجل بحدود قطر ${parentRadiusKm} كم من عنوانك الافتراضي؛ تأكد من دقة دبوس عنوانك أو وسّع نطاق البحث أعلاه.</p>`}
+    :`<p class="text-sm text-amber-300">لا مدارس ${esc(selectedChild?selectedChild.stage+" ل"+schoolGenderGroup(selectedChild.gender):"")} في السجل بحدود قطر ${parentRadiusKm} كم من عنوانك الافتراضي؛ تأكد من دقة دبوس عنوانك أو وسّع نطاق البحث أعلاه.</p>`}
     <p class="text-[11px] text-slate-500 mt-2">سجل المدارس المشترك يقتصر على المدارس التي أضافتها الشركات والمؤسسات والأفراد بموقعها من الخريطة، فهو قاعدة للمدارس المستخدمة فعلاً وينمو مع الاستخدام.</p>
   </div>
   ${selectedRef?`<div class="mb-4">
@@ -2382,29 +2652,33 @@ function viewParent(){
       </label>`).join("")}</div>`
     :'<p class="text-sm text-amber-300">لا شركة مشتركة تخدم هذه المدرسة بعد؛ اختر مدرسة أخرى قريبة أو تواصل مع مالك المنصة.</p>'}
   </div>`:""}`;
-  const registerCard = profile ? `<div class="card">
-    <h3 class="font-black text-white mb-2">طلب تسجيل ابن جديد واختيار الشركة</h3>
-    <p class="text-xs text-slate-400 mb-3">بياناتك وعنوانك جاهزة من حسابك. تظهر لك المدارس القريبة من عنوانك الافتراضي بحدود قطر 5 كم، وعند اختيار المدرسة تظهر الشركات التي تخدمها مع سعر الاشتراك الشهري، فتختار الشركة ويرسل طلبك إليها معلقاً حتى اعتمادها.</p>
-    ${nearbyHtml}
-    <h4 class="font-black text-white mb-2">٣) بيانات الطالب</h4>
+  const registerCard = !wizard.complete ? parentWizardCard(profile,wizard) : `<div class="card">
+    <h3 class="font-black text-white mb-2">اختيار المدرسة والشركة لكل ابن</h3>
+    <p class="text-xs text-slate-400 mb-3">بياناتك وعنوانك وأبناؤك محفوظة في حسابك. اختر الابن، فتظهر له المدارس القريبة من عنوانك الافتراضي لمرحلته وجنسه فقط (الطفولة المبكرة مختلطة)، ثم الشركات التي تخدم مدرسته بأسعارها الشهرية، فيُرسل الطلب معلقاً حتى اعتماد الشركة.</p>
+    <div class="flex flex-wrap gap-2 mb-3">
+      ${activeChildren(profile).map(c=>`<button type="button" class="${c.id===parentSelectedChildId?"btn":"btn2"} !py-1 text-sm"
+        onclick="parentSelectedChildId='${esc(c.id)}';parentSelectedRefId='';parentSelectedTenantId='';parentNearbyLimit=50;render()">${c.id===parentSelectedChildId?"✓ ":""}${esc(c.firstName)} · ${esc(c.stage)} · ${esc(c.gender)}</button>`).join("")}
+      <button type="button" class="btn2 !py-1 text-sm" onclick="editParentChild('')">＋ إضافة ابن آخر</button>
+    </div>
+    ${parentChildrenListHtml(profile)}
+    <div class="mt-4">${nearbyHtml}</div>
+    <h4 class="font-black text-white mb-2">٣) إرسال طلب تسجيل ${esc(selectedChild?selectedChild.firstName:"")}</h4>
     <form onsubmit="requestStudentRegistration(event)" class="grid sm:grid-cols-2 gap-3">
+      <input type="hidden" name="childId" value="${selectedChild?esc(selectedChild.id):""}">
       <input type="hidden" name="tenantId" value="${chosen?esc(chosen.tenant.id):""}">
       <input type="hidden" name="schoolId" value="${chosen?esc(chosen.school.id):""}">
-      <div><label class="lbl">رقم هوية الطالب (10 أرقام)</label><input required class="inp" name="nationalId" dir="ltr" inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="1xxxxxxxxx"></div>
-      <div><label class="lbl">الاسم الأول للطالب</label><input required class="inp" name="firstName" placeholder="مثال: سارة"></div>
+      <div><label class="lbl">الابن (من بياناتك المحفوظة)</label>
+        <input class="inp" readonly value="${selectedChild?esc(selectedChild.firstName+" · "+selectedChild.gender+" · "+selectedChild.stage+" · هوية "+selectedChild.nationalId):""}"></div>
       <div><label class="lbl">المدرسة والشركة المختارة</label>
         <input class="inp" readonly value="${chosen?esc(selectedRef.name+" — "+chosen.tenant.name+" ("+money(chosen.monthlyFee)+" ر.س شهرياً)"):"اختر المدرسة ثم الشركة أعلاه"}"></div>
-      <div><label class="lbl">الصف / المرحلة</label><input class="inp" name="grade" placeholder="مثال: الرابع الابتدائي"></div>
-      <div class="sm:col-span-2"><label class="lbl">عنوان الطفل (يُربط بالافتراضي، ويمكن اختيار بيت آخر)</label>
-        <select class="inp" name="addressId" ${activeAddresses(profile).length?"":"disabled"}>
-          ${activeAddresses(profile).map(a=>`<option value="${esc(a.id)}" ${def&&a.id===def.id?"selected":""}>${esc(addressSummary(a))}</option>`).join("")}
-        </select>
-        ${activeAddresses(profile).length?"":'<p class="text-xs text-amber-300 mt-1">لا عنوان محفوظ بعد؛ أضف عنوانك أولاً من «تعديل بياناتي وعناويني».</p>'}
-      </div>
-      <div class="sm:col-span-2">${personPhotoField("")}</div>
-      <button class="btn sm:col-span-2" ${activeAddresses(profile).length&&chosen?"":"disabled"}>إرسال طلب التسجيل إلى الشركة المختارة</button>
+      <div><label class="lbl">الصف</label><input class="inp" name="grade" value="${esc(selectedChild?selectedChild.grade||"":"")}" placeholder="مثال: الرابع الابتدائي"></div>
+      <div><label class="lbl">عنوان الطفل (يُربط بالافتراضي، ويمكن اختيار بيت آخر)</label>
+        <select class="inp" name="addressId">
+          ${activeAddresses(profile).map(a=>`<option value="${esc(a.id)}" ${a.id===((selectedChild&&selectedChild.addressId)||(def&&def.id))?"selected":""}>${esc(addressSummary(a))}</option>`).join("")}
+        </select></div>
+      <button class="btn sm:col-span-2" ${chosen&&selectedChild?"":"disabled"}>إرسال طلب التسجيل إلى الشركة المختارة</button>
     </form>
-  </div>` : "";
+  </div>`;
   return `<h2 class="text-2xl font-black text-white">بوابة ولي الأمر</h2>
   ${tenantBanner(t)}
   ${profileCard}
@@ -2455,11 +2729,18 @@ function requestStudentRegistration(e){
   if(!t || !activeOnly(t.schools).some(x=>x.id===f.get("schoolId"))){
     alert("اختر المدرسة القريبة ثم الشركة التي تخدمها قبل إرسال الطلب."); return; }
   let profile=currentParentProfile(t);
-  if(!profile){ alert("أنشئ بياناتك وعنوانك أولاً من «تعديل بياناتي وعناويني»."); return; }
-  const nationalId=String(f.get("nationalId")||"").trim();
-  const firstName=String(f.get("firstName")||"").trim();
-  if(!isValidNationalId(nationalId)){ alert("رقم هوية الطالب يجب أن يكون 10 أرقام."); return; }
-  if(!firstName){ alert("أدخل الاسم الأول للطالب."); return; }
+  const wizard=parentWizardState(profile);
+  if(!wizard.complete){
+    alert("أكمل بياناتك أولاً قبل اختيار المدرسة والشركة: "+wizard.missing.join("؛ ")+"."); return; }
+  const child=activeChildren(profile).find(c=>c.id===f.get("childId"))
+    || activeChildren(profile).find(c=>c.id===parentSelectedChildId);
+  if(!child||!childRecordComplete(child)){
+    alert("اختر ابناً ببيانات مكتملة: رقم هوية واسم أول وجنس ومرحلة ورقم جوال تواصل."); return; }
+  const chosenSchool=activeOnly(t.schools).find(x=>x.id===f.get("schoolId"));
+  if(!schoolMatchesChild(chosenSchool,child)){
+    alert(schoolChildMismatchMessage(chosenSchool,child)); return; }
+  const nationalId=child.nationalId;
+  const firstName=child.firstName;
   if(activeOnly(t.students).some(x=>x.nationalId===nationalId)){
     alert("يوجد طالب مسجل أو طلب معلق بنفس رقم الهوية لدى هذا المشترك."); return; }
   const address=activeAddresses(profile).find(a=>a.id===f.get("addressId")) || defaultAddress(profile);
@@ -2473,11 +2754,12 @@ function requestStudentRegistration(e){
     state.parentProfiles=state.parentProfiles||[]; state.parentProfiles.push(tenantProfile);
   }
   const addressForStudent=activeAddresses(tenantProfile).find(a=>a.id===address.id) || defaultAddress(tenantProfile) || address;
-  const student={id:uid("st"),name:firstName,firstName,nationalId,grade:f.get("grade")||"",schoolId:f.get("schoolId"),busId:"",
+  const student={id:uid("st"),name:firstName,firstName,nationalId,gender:child.gender,stage:child.stage,
+    contactPhone:child.contactPhone,grade:f.get("grade")||child.grade||"",schoolId:f.get("schoolId"),busId:"",
     parentProfileId:tenantProfile.id,parentName:profile.name||"",parentPhone:profile.phone||"",parentEmail:(cloudSession&&role==="parent"&&currentUser)?currentUser.email:(profile.email||""),
     addressId:addressForStudent.id,splShortAddress:addressForStudent.splShortAddress||"",
     homeLat:hasCoords(addressForStudent)?finiteCoord(addressForStudent.lat):null,homeLng:hasCoords(addressForStudent)?finiteCoord(addressForStudent.lng):null,
-    photoUrl:safeImageUrl(f.get("photoUrl")),
+    photoUrl:safeImageUrl(child.photoUrl),
     status:"pending",source:"parent",parentUid:(currentUser&&currentUser.uid)||"",requestedAt:new Date().toISOString(),
     earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false};
   t.students.push(student);
@@ -2494,6 +2776,12 @@ function approveStudent(id){
   const busSelect=document.getElementById("approveBus-"+id);
   const busId=busSelect?busSelect.value||"":s.busId||"";
   if(!busId){ alert("اختر باصاً للطالب قبل الاعتماد؛ لا يُعتمد طالب بلا باص حتى لا يظهر في المالية دون مسار."); return; }
+  if(!CHILD_GENDERS.includes(s.gender)||!CHILD_STAGES.includes(s.stage)){
+    alert("أكمل جنس الطالب ومرحلته من «مراجعة وتعديل» قبل الاعتماد؛ فالمراحل من ابتدائي إلى جامعة منفصلة."); return; }
+  const apprSchool=t.schools.find(x=>x.id===s.schoolId);
+  if(apprSchool&&!schoolMatchesChild(apprSchool,s)){ alert(schoolChildMismatchMessage(apprSchool,s)); return; }
+  const genderConflict=busGenderConflict(t,busId,s,s.id);
+  if(genderConflict){ alert(genderConflict); return; }
   if(!busCapacityOk(t,busId,s.id)){ alert("الباص المختار ممتلئ؛ لا مقاعد متبقية. اختر باصاً آخر أو زد سعته."); return; }
   if(!limitCheck(t,"students")) return;
   if(!confirm(`اعتماد تسجيل الطالب ${s.name}؟ سيظهر بعدها في المسارات والحضور والمالية.`)) return;
@@ -2618,7 +2906,8 @@ function showStudentCard(id){
            -activePayments(t).filter(p=>p.studentId===s.id&&p.month===m&&p.type==="استرداد").reduce((a,p)=>a+p.amount,0);
   const year=currentAcademicYear();
   openPersonCard("بطاقة طالب",s,[
-    ["المدرسة",school?school.name:""],["الصف / المرحلة",s.grade||""],
+    ["المدرسة",school?school.name:""],["الجنس",s.gender||""],["المرحلة",s.stage||""],["الصف",s.grade||""],
+    ["جوال تواصل الطفل",s.contactPhone||""],
     ["الباص",bus?bus.plate:"لم يُعيَّن بعد"],["السائق",driver?driver.name:""],
     ["رقم الهوية",s.nationalId||""],["ولي الأمر",s.parentName||""],["رقم التواصل",s.parentPhone||""],
     ["العنوان المختصر (سبل)",s.splShortAddress||""],
@@ -2649,9 +2938,9 @@ function ensureParentProfile(t){
   let profile=currentParentProfile(t);
   if(profile) return profile;
   profile={id:(cloudSession&&currentUser&&currentUser.uid)?currentUser.uid:uid("pp"),
-    uid:(cloudSession&&currentUser&&currentUser.uid)||"",tenantId:t.id,
+    uid:(cloudSession&&currentUser&&currentUser.uid)||"",tenantId:t?t.id:"",
     name:(currentUser&&currentUser.name)||"",phone:"",
-    email:(currentUser&&currentUser.email)||"",addresses:[]};
+    email:(currentUser&&currentUser.email)||"",addresses:[],children:[]};
   state.parentProfiles=state.parentProfiles||[];
   state.parentProfiles.push(profile);
   if(currentUser) currentUser.parentProfileId=profile.id;
@@ -2693,6 +2982,14 @@ function editParentProfile(){
           <span class="text-slate-400">أُرشف ${esc((a.archivedAt||"").slice(0,10)||"—")}</span>
           <button class="btn !py-1 !px-2 text-xs" onclick="restoreParentAddress('${esc(a.id)}')">استعادة</button>
         </div>`).join("")}</div>`:""}
+    </div>
+    <div class="border-t pt-3" style="border-color:var(--line)">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h4 class="font-black">أبنائي (${activeChildren(profile).length})</h4>
+        <button class="btn2 !py-1 text-sm" onclick="editParentChild('')">＋ إضافة ابن</button>
+      </div>
+      <p class="text-xs text-slate-500 mb-2">بيانات كل ابن محفوظة في حسابك: رقم هويته واسمه الأول وجنسه ومرحلته ورقم جوال تواصله وصورته الاختيارية، وتختار له مدرسته وشركته بعد إكمالها.</p>
+      ${parentChildrenListHtml(profile)}
     </div>
   </div>`);
 }
@@ -2995,7 +3292,8 @@ function editSchool(id){
     </div>
     <div class="grid grid-cols-2 gap-3">
       <div><label class="lbl">الجنس</label><select class="inp" name="gender">${["بنين","بنات","بنين وبنات"].map(x=>`<option>${x}</option>`).join("")}</select></div>
-      <div><label class="lbl">المرحلة</label><select class="inp" name="stage">${["رياض أطفال","ابتدائي","متوسط","ثانوي","متعدد المراحل"].map(x=>`<option>${x}</option>`).join("")}</select></div>
+      <div><label class="lbl">المرحلة</label><select class="inp" name="stage">${SCHOOL_STAGES.map(x=>`<option>${x}</option>`).join("")}</select></div>
+      <p class="text-xs text-slate-500 sm:col-span-2">الطفولة المبكرة مختلطة (بنين وبنات)، وابتدائي ومتوسط وثانوي وجامعة منفصلة بنين أو بنات.</p>
     </div>
     ${field("سعرك الشهري لتفعيلها في خدمتك (ر.س)","monthlyFee",350,"number","min=0")}
     <div>
@@ -3034,6 +3332,9 @@ function saveSchool(e,id){ e.preventDefault(); const f=new FormData(e.target), t
     lat:finiteCoord(f.get("lat")),lng:finiteCoord(f.get("lng"))};
   const fee=clampMoney(f.get("monthlyFee"));
   if(!data.name||!data.city){ alert("أدخل اسم المدرسة ومدينتها."); return; }
+  if(isEarlyChildhoodStage(data.stage)) data.gender="بنين وبنات";
+  else if(data.stage!=="متعدد المراحل" && data.gender==="بنين وبنات"){
+    alert("مراحل ابتدائي ومتوسط وثانوي وجامعة منفصلة؛ اختر جنس المدرسة بنين أو بنات، فالاختلاط للطفولة المبكرة فقط."); return; }
   if(data.lat===null||data.lng===null){ alert("حدّد موقع المدرسة من الخريطة بنقر مكانها أو بسحب الدبوس أو بموقعك الحالي قبل الحفظ."); return; }
   const dups=findSchoolDuplicates(data);
   if(dups.length){ showSchoolDuplicates(dups,fee); return; }
@@ -3064,6 +3365,13 @@ function saveBus(e,id){ e.preventDefault(); const f=new FormData(e.target), t=te
   if(id && capacity<busOccupancy(t,id)){ alert("لا يمكن خفض سعة الباص إلى "+capacity+" وعليه "+busOccupancy(t,id)+" طالب معتمد؛ انقل بعض الطلاب أولاً."); return; }
   const data={plate:f.get("plate"),capacity,schoolId:f.get("schoolId"),driverId:f.get("driverId"),
     depotLat:finiteCoord(f.get("depotLat")),depotLng:finiteCoord(f.get("depotLng"))};
+  if(id){
+    const newSchool=t.schools.find(x=>x.id===data.schoolId);
+    const incompatible=approvedStudents(t).filter(x=>x.busId===id&&newSchool
+      &&newSchool.stage!=="متعدد المراحل"&&!schoolMatchesChild(newSchool,x));
+    if(incompatible.length){
+      alert("لا يمكن ربط الباص بمدرسة «"+newSchool.name+"» وعليه "+incompatible.length+" طالب لا تناسبهم مرحلتها أو جنسها؛ انقلهم لباص متوافق أولاً."); return; }
+  }
   if(id) Object.assign(t.buses.find(b=>b.id===id),data);
   else t.buses.push(Object.assign({id:uid("b"),liveLat:null,liveLng:null,liveAt:null},data));
   save(); closeModal(); render(); }
@@ -3087,7 +3395,7 @@ function saveDriver(e,id){ e.preventDefault(); const f=new FormData(e.target), t
   save(); closeModal(); render(); }
 function editStudent(id){
   const t=tenant(); if(!id&&!limitCheck(t,"students"))return;
-  const s=t.students.find(x=>x.id===id)||{name:"",firstName:"",nationalId:"",grade:"",photoUrl:"",schoolId:activeOnly(t.schools)[0]?.id||"",busId:activeOnly(t.buses)[0]?.id||"",
+  const s=t.students.find(x=>x.id===id)||{name:"",firstName:"",nationalId:"",gender:"",stage:"",grade:"",contactPhone:"",photoUrl:"",schoolId:activeOnly(t.schools)[0]?.id||"",busId:"",
     parentName:"",parentPhone:"",parentEmail:"",homeLat:"",homeLng:"",splShortAddress:"",
     earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false};
   openModal(id?"تعديل طالب":"طالب جديد",`<form onsubmit="saveStudent(event,'${id||""}')" class="space-y-3">
@@ -3096,10 +3404,17 @@ function editStudent(id){
     ${field("اسم الطالب","name",s.name,"text","required")}
     <div class="grid grid-cols-2 gap-3">${field("الاسم الأول","firstName",s.firstName||"")}
     ${field("رقم هوية الطالب","nationalId",s.nationalId||"","text","dir=ltr inputmode=numeric pattern=[0-9]{10} maxlength=10")}</div>
-    ${field("الصف / المرحلة","grade",s.grade||"")}
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="lbl">الجنس</label><select required class="inp" name="gender"><option value="">اختر الجنس</option>${CHILD_GENDERS.map(g=>`<option ${g===s.gender?"selected":""}>${g}</option>`).join("")}</select></div>
+      <div><label class="lbl">المرحلة</label><select required class="inp" name="stage"><option value="">اختر المرحلة</option>${CHILD_STAGES.map(g=>`<option ${g===s.stage?"selected":""}>${g}</option>`).join("")}</select></div>
+    </div>
+    <p class="text-xs text-slate-500">الطفولة المبكرة مختلطة، وابتدائي ومتوسط وثانوي وجامعة منفصلة؛ لا يُجمع الجنسان في الباص نفسه إلا لطلاب الطفولة المبكرة.</p>
+    <div class="grid grid-cols-2 gap-3">${field("الصف","grade",s.grade||"")}
+    <div><label class="lbl">رقم جوال التواصل للطفل</label><input required class="inp" name="contactPhone" dir="ltr" inputmode="tel" value="${esc(s.contactPhone||"")}" placeholder="05xxxxxxxx"></div></div>
     <div><label class="lbl">المدرسة</label><select class="inp" name="schoolId">${activeOnly(t.schools).map(x=>`<option value="${x.id}" ${x.id===s.schoolId?"selected":""}>${esc(x.name)}</option>`).join("")}</select></div>
     <div><label class="lbl">الباص</label><select class="inp" name="busId"><option value="" ${!s.busId?"selected":""}>بلا باص — معتمد بانتظار باص</option>${activeOnly(t.buses).map(x=>{const left=busSeatsLeft(t,x,s.id||"");
-      return `<option value="${esc(x.id)}" ${x.id===s.busId?"selected":""} ${left<=0&&x.id!==s.busId?"disabled":""}>${esc(x.plate)} — مقاعد متبقية ${left}${left<=0&&x.id!==s.busId?" (ممتلئ)":""}</option>`;}).join("")}</select></div>
+      const gc=s.gender?busGenderConflict(t,x.id,s,s.id||""):"";
+      return `<option value="${esc(x.id)}" ${x.id===s.busId?"selected":""} ${(left<=0||gc)&&x.id!==s.busId?"disabled":""}>${esc(x.plate)} — مقاعد متبقية ${left}${left<=0&&x.id!==s.busId?" (ممتلئ)":gc&&x.id!==s.busId?" (لا يجمع الجنسين)":""}</option>`;}).join("")}</select></div>
     ${field("اسم ولي الأمر","parentName",s.parentName)}
     ${field("جوال ولي الأمر","parentPhone",s.parentPhone)}
     ${field("بريد ولي الأمر (لحساب الدخول)","parentEmail",s.parentEmail,"email")}
@@ -3127,13 +3442,26 @@ function saveStudent(e,id){ e.preventDefault(); const f=new FormData(e.target), 
   const newBusId=f.get("busId")||"";
   const busChanged=!existingStudent || (existingStudent.busId||"")!==newBusId;
   const becomesApproved=!!newBusId && (!existingStudent || existingStudent.status==="awaiting_bus" || !existingStudent.status);
+  const gender=f.get("gender")||"", stage=f.get("stage")||"";
+  const contactPhone=normalizeContactPhone(f.get("contactPhone"));
+  if(!CHILD_GENDERS.includes(gender)||!CHILD_STAGES.includes(stage)){
+    alert("حدّد جنس الطالب (ذكر/أنثى) ومرحلته؛ فالطفولة المبكرة مختلطة وابتدائي ومتوسط وثانوي وجامعة منفصلة."); return; }
+  if(!isValidContactPhone(contactPhone)){ alert("أدخل رقم جوال تواصل صحيحاً للطفل."); return; }
+  const chosenSchool=t.schools.find(x=>x.id===f.get("schoolId"));
+  const candidate={firstName:String(f.get("firstName")||"").trim()||String(f.get("name")||"").trim().split(/\s+/)[0]||"",gender,stage};
+  if(chosenSchool&&!schoolMatchesChild(chosenSchool,candidate)){
+    alert(schoolChildMismatchMessage(chosenSchool,candidate)); return; }
+  if(newBusId){
+    const genderConflict=busGenderConflict(t,newBusId,candidate,id||"");
+    if(genderConflict){ alert(genderConflict); return; }
+  }
   if(newBusId && (busChanged||becomesApproved) && !busCapacityOk(t,newBusId,id||"")){
     alert("الباص المختار ممتلئ؛ لا مقاعد متبقية. اختر باصاً آخر أو زد سعته."); return; }
   if(becomesApproved && !limitCheck(t,"students")) return;
   const spl=normalizeSplShortAddress(f.get("splShortAddress"));
   if(spl && !isValidSplShortAddress(spl)){ alert("العنوان الوطني المختصر يجب أن يكون 4 حروف لاتينية ثم 4 أرقام."); return; }
-  const data={name:f.get("name"),firstName:String(f.get("firstName")||"").trim()||String(f.get("name")||"").trim().split(/\s+/)[0]||"",
-    nationalId,splShortAddress:spl,grade:f.get("grade")||"",photoUrl:safeImageUrl(f.get("photoUrl")),schoolId:f.get("schoolId"),busId:newBusId,
+  const data={name:f.get("name"),firstName:candidate.firstName,
+    nationalId,gender,stage,contactPhone,splShortAddress:spl,grade:f.get("grade")||"",photoUrl:safeImageUrl(f.get("photoUrl")),schoolId:f.get("schoolId"),busId:newBusId,
     parentName:f.get("parentName"),parentPhone:f.get("parentPhone"),parentEmail:f.get("parentEmail"),
     homeLat:finiteCoord(f.get("homeLat")),homeLng:finiteCoord(f.get("homeLng")),
     permanentDiscountPct:clampPct(f.get("permanentDiscountPct")),
