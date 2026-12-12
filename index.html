@@ -228,6 +228,8 @@ function seedState(){
       currentAcademicYearId:"year_2026_2027",
       academicYears:[{id:"year_2026_2027",name:"2026/2027",startsAt:"2026-08-23",endsAt:"2027-06-30",status:"current"}] },
     parentProfiles:[],
+    schoolRegistry:[], // مدارس يضيفها المشتركون إلى السجل المشترك مرة واحدة
+    schoolRegistryOverrides:{}, // أرشفة/دمج مدارس القائمة المرجعية دون حذفها
     lastBackupAt:null
   };
 }
@@ -310,15 +312,50 @@ const EASTERN_REFERENCE_SCHOOLS_RAW=[["الجش الثانوية", "القطيف
 const EASTERN_REFERENCE_SCHOOLS=EASTERN_REFERENCE_SCHOOLS_RAW.map((r,i)=>({
   refId:"ep"+String(i+1).padStart(3,"0"),name:r[0],city:r[1],gender:r[2],stage:r[3],
   lat:r[4]??(EASTERN_CITY_COORDS[r[1]]||[])[0]??null,lng:r[5]??(EASTERN_CITY_COORDS[r[1]]||[])[1]??null,district:r[6]||""}));
-function normalizeSchoolName(v){ return String(v||"").trim().replace(/\s+/g," ").replace(/[إأآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي"); }
-function referenceSchoolById(refId){ return EASTERN_REFERENCE_SCHOOLS.find(x=>x.refId===refId)||null; }
+function normalizeSchoolName(v){ return String(v||"").trim().replace(/\s+/g," ").replace(/[إأآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/[ً-ٰٟ]/g,""); }
+/* ---------- سجل المدارس المشترك على مستوى المنصة ----------
+   يبدأ من القائمة المرجعية 1861 إدراجاً، وكل مدرسة يضيفها مشترك تُحفظ مرة
+   واحدة في state.schoolRegistry فتجدها الشركات الأخرى جاهزة وتفعّلها بسعرها.
+   المدرسة المضافة حديثاً حالتها pending حتى يعتمدها مالك المنصة، وهي ظاهرة
+   في السجل وقابلة للتفعيل مع شارة الانتظار. لا حذف إطلاقاً: الأرشفة والدمج
+   فقط، ودمج المكرر ينقل تفعيلات الشركات إلى المدرسة الباقية. */
+function registryOverrides(){ return (typeof state!=="undefined" && state.schoolRegistryOverrides) || {}; }
+function schoolRegistry(){
+  const ov=registryOverrides();
+  const seed=EASTERN_REFERENCE_SCHOOLS.map(x=>Object.assign({},x,{
+    status:"approved",source:"reference",
+    archived:!!(ov[x.refId]&&ov[x.refId].archived),
+    mergedInto:(ov[x.refId]&&ov[x.refId].mergedInto)||"",
+    archivedAt:(ov[x.refId]&&ov[x.refId].archivedAt)||""}));
+  const added=((typeof state!=="undefined"&&state.schoolRegistry)||[]).map(x=>Object.assign({},x,{
+    refId:x.refId||x.id,status:x.status||"pending",source:"tenant"}));
+  return seed.concat(added);
+}
+function activeRegistrySchools(){ return schoolRegistry().filter(x=>!x.archived && !x.mergedInto); }
+function referenceSchoolById(refId){ return schoolRegistry().find(x=>x.refId===refId)||null; }
 function referenceSchoolByName(name){ const n=normalizeSchoolName(name);
-  return EASTERN_REFERENCE_SCHOOLS.find(x=>normalizeSchoolName(x.name)===n)||null; }
+  return activeRegistrySchools().find(x=>normalizeSchoolName(x.name)===n)||null; }
 function schoolMatchesReference(school,ref){
   return !!school && !!ref && (school.refId===ref.refId || normalizeSchoolName(school.name)===normalizeSchoolName(ref.name));
 }
+/* بحث التكرار قبل الحفظ: نفس الاسم المطبع أو مدرسة ضمن 300 متر من الدبوس */
+function findSchoolDuplicates(candidate,excludeRefId){
+  const n=normalizeSchoolName(candidate&&candidate.name);
+  const lat=finiteCoord(candidate&&candidate.lat), lng=finiteCoord(candidate&&candidate.lng);
+  return activeRegistrySchools()
+    .filter(x=>x.refId!==excludeRefId)
+    .map(x=>{
+      const sameName=!!n && normalizeSchoolName(x.name)===n;
+      const distanceKm=(lat!==null&&lng!==null&&hasCoords(x))
+        ? haversine(lat,lng,finiteCoord(x.lat),finiteCoord(x.lng)) : null;
+      return Object.assign({},x,{sameName,distanceKm});
+    })
+    .filter(x=>x.sameName || (x.distanceKm!==null && x.distanceKm<=0.3))
+    .sort((a,b)=>(b.sameName-a.sameName)||((a.distanceKm??99)-(b.distanceKm??99)));
+}
 function companiesServingSchool(ref){
   const out=[];
+  if(!ref || ref.archived || ref.mergedInto) return out;
   activeOnly(state.tenants).forEach(t=>activeOnly(t.schools).forEach(school=>{
     if(schoolMatchesReference(school,ref)) out.push({tenant:t,school,monthlyFee:parseFloat(school.monthlyFee)||0});
   }));
@@ -328,23 +365,32 @@ function nearbyReferenceSchools(profile,radiusKm){
   const def=profile?defaultAddress(profile):null;
   if(!hasCoords(def)) return {origin:null,list:[]};
   const r=parseFloat(radiusKm)||5;
-  const list=EASTERN_REFERENCE_SCHOOLS.filter(x=>hasCoords(x))
+  const list=activeRegistrySchools().filter(x=>hasCoords(x))
     .map(x=>Object.assign({},x,{distanceKm:haversine(finiteCoord(def.lat),finiteCoord(def.lng),x.lat,x.lng)}))
     .filter(x=>x.distanceKm<=r).sort((a,b)=>a.distanceKm-b.distanceKm);
   return {origin:def,list};
 }
 let parentRadiusKm=5, parentSelectedRefId="", parentSelectedTenantId="";
 let catalogQuery="", catalogCity="", catalogGender="", catalogStage="";
+function registryStatusBadge(x){
+  return x.status==="pending"
+    ? '<span class="text-amber-300 text-xs font-bold">بانتظار اعتماد مالك المنصة</span>'
+    : (x.source==="tenant"?'<span class="text-emerald-300 text-xs font-bold">معتمدة في السجل</span>':"");
+}
 function referenceSchoolsPanel(t){
-  const cities=[...new Set(EASTERN_REFERENCE_SCHOOLS.map(x=>x.city))];
+  const registry=activeRegistrySchools();
+  const cities=[...new Set(registry.map(x=>x.city).filter(Boolean))];
   const q=normalizeSchoolName(catalogQuery);
-  const list=EASTERN_REFERENCE_SCHOOLS.filter(x=>
+  const list=registry.filter(x=>
     (!q||normalizeSchoolName(x.name).includes(q)) &&
     (!catalogCity||x.city===catalogCity) && (!catalogGender||x.gender===catalogGender) &&
     (!catalogStage||x.stage===catalogStage));
   return `<div class="card">
-    <h3 class="font-black text-white mb-1">مدارس المنطقة الشرقية المرجعية — بنين وبنات (${EASTERN_REFERENCE_SCHOOLS.length} مدرسة)</h3>
-    <p class="text-xs text-slate-400 mb-3">قائمة مرجعية بأسماء حقيقية: مدارس المنطقة الشرقية والأحساء الأهلية/الخاصة المسجلة في منصة مدارس (parents.madares.sa) ودليل ياسكولز (yaschools.com) بمراحلها وأحيائها وإحداثياتها، مضافاً إليها ثانويات دليل مؤشر ترتيب 2025 لهيئة تقويم التعليم والتدريب ومنشورات وزارة التعليم وOpenStreetMap (© مساهمو OpenStreetMap). ليست حصراً رسمياً كاملاً لمدارس المنطقة الحكومية والأهلية؛ قابلة للإضافة والتعديل، وإحداثيات مدارس الدليل تقريبية على مستوى المحافظة. فعّل أي مدرسة تخدمها وحدّد سعر اشتراكك الشهري ليظهر لأولياء الأمور عند اختيارهم المدرسة.</p>
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+      <h3 class="font-black text-white">🏫 سجل المدارس المشترك (${registry.length} مدرسة)</h3>
+      <button class="btn !py-1 text-sm" onclick="editSchool()">+ إضافة مدرسة إلى السجل</button>
+    </div>
+    <p class="text-xs text-slate-400 mb-3">سجل واحد على مستوى المنصة يبدأ من القائمة المرجعية لمدارس المنطقة الشرقية والأحساء (${EASTERN_REFERENCE_SCHOOLS.length} إدراجاً من منصة مدارس وياسكولز ومؤشر ترتيب ومنشورات وزارة التعليم وOpenStreetMap، ليست حصراً رسمياً كاملاً للمدارس الحكومية). أي مدرسة تضيفها شركة أو مؤسسة أو فرد بموقعها من الخريطة تُحفظ هنا مرة واحدة، فتجدها الشركات الأخرى جاهزة وتفعّلها بسعرها دون إعادة إدخال، ويراجعها مالك المنصة اعتماداً أو أرشفة أو دمجاً للمكرر دون حذف. فعّل أي مدرسة تخدمها وحدّد سعر اشتراكك الشهري ليظهر لأولياء الأمور القريبين عند اختيارهم المدرسة.</p>
     <div class="grid sm:grid-cols-4 gap-2 mb-3">
       <input id="catalogQuery" class="inp" placeholder="ابحث باسم المدرسة…" value="${esc(catalogQuery)}">
       <select id="catalogCity" class="inp"><option value="">كل المدن</option>${cities.map(c=>`<option ${c===catalogCity?"selected":""}>${esc(c)}</option>`).join("")}</select>
@@ -356,12 +402,12 @@ function referenceSchoolsPanel(t){
     <div class="space-y-1 max-h-96 overflow-y-auto">
     ${list.map(x=>{ const mine=activeOnly(t.schools).find(s=>schoolMatchesReference(s,x));
       return `<div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700 py-2 text-sm">
-        <span><b class="text-white">${esc(x.name)}</b>
-        <span class="block text-xs text-slate-400">${esc(x.city)}${x.district?" · حي "+esc(x.district):""} · ${esc(x.gender||"غير محدد")} · ${esc(x.stage||"غير محدد")}</span></span>
+        <span><b class="text-white">${esc(x.name)}</b> ${registryStatusBadge(x)}
+        <span class="block text-xs text-slate-400">${esc(x.city)}${x.district?" · حي "+esc(x.district):""} · ${esc(x.gender||"غير محدد")} · ${esc(x.stage||"غير محدد")}${x.source==="tenant"&&x.addedByName?" · أضافتها "+esc(x.addedByName):""}</span></span>
         ${mine?`<span class="text-emerald-300 text-xs font-bold">مفعّلة لديك — ${money(mine.monthlyFee)} ر.س شهرياً</span>`
-        :`<span class="flex items-center gap-2"><input id="fee-${x.refId}" type="number" min="0" value="350" class="inp !w-24 !py-1" aria-label="السعر الشهري">
-          <button class="btn !py-1 text-xs" onclick="activateReferenceSchool('${x.refId}')">تفعيل لخدمتي</button></span>`}
-      </div>`;}).join("")||'<p class="text-slate-500 text-sm">لا مدارس مطابقة؛ غيّر البحث أو التصفية.</p>'}
+        :`<span class="flex items-center gap-2"><input id="fee-${esc(x.refId)}" type="number" min="0" value="350" class="inp !w-24 !py-1" aria-label="السعر الشهري">
+          <button class="btn !py-1 text-xs" onclick="activateReferenceSchool('${esc(x.refId)}')">تفعيل لخدمتي</button></span>`}
+      </div>`;}).join("")||'<p class="text-slate-500 text-sm">لا مدارس مطابقة في السجل؛ غيّر البحث أو أضف المدرسة إلى السجل بزر الإضافة أعلاه.</p>'}
     </div></div>`;
 }
 function applyCatalogFilters(){
@@ -371,20 +417,156 @@ function applyCatalogFilters(){
   catalogStage=(document.getElementById("catalogStage")||{}).value||"";
   render();
 }
-function activateReferenceSchool(refId){
+function activateRegistrySchool(t,ref,fee){
+  if(activeOnly(t.schools).some(s=>schoolMatchesReference(s,ref))) return "already";
+  if(!limitCheck(t,"schools")) return "limit";
+  t.schools.push({id:uid("s"),refId:ref.refId,name:ref.name,city:ref.city||"",gender:ref.gender||"",
+    stage:ref.stage||"",district:ref.district||"",lat:ref.lat,lng:ref.lng,monthlyFee:fee});
+  return "ok";
+}
+function activateReferenceSchool(refId,feeInputId){
   const t=tenant(), ref=referenceSchoolById(refId); if(!t||!ref) return;
-  if(activeOnly(t.schools).some(s=>schoolMatchesReference(s,ref))){ alert("هذه المدرسة مفعّلة لديك أصلاً."); return; }
-  if(!limitCheck(t,"schools")) return;
-  const fee=parseFloat((document.getElementById("fee-"+refId)||{}).value)||0;
-  t.schools.push({id:uid("s"),refId:ref.refId,name:ref.name,city:ref.city,gender:ref.gender,stage:ref.stage,
-    lat:ref.lat,lng:ref.lng,monthlyFee:fee});
+  if(ref.archived||ref.mergedInto){ alert("هذه المدرسة مؤرشفة أو مدمجة في مدرسة أخرى بالسجل."); return; }
+  const fee=parseFloat((document.getElementById(feeInputId||("fee-"+refId))||{}).value)||0;
+  const r=activateRegistrySchool(t,ref,fee);
+  if(r==="already"){ alert("هذه المدرسة مفعّلة لديك أصلاً."); return; }
+  if(r!=="ok") return;
+  save(); closeModal(); render();
+  alert("فُعّلت «"+ref.name+"» في خدمتك بسعر "+money(fee)+" ر.س شهرياً، وستظهر لأولياء الأمور القريبين عند اختيارهم المدرسة.");
+}
+/* ---------- مراجعة مالك المنصة لسجل المدارس: اعتماد وأرشفة ودمج ---------- */
+function registryEntryRaw(refId){
+  return (state.schoolRegistry||[]).find(x=>(x.refId||x.id)===refId)||null;
+}
+function approveRegistrySchool(refId){
+  const x=registryEntryRaw(refId); if(!x) return;
+  x.status="approved"; x.reviewedAt=new Date().toISOString();
+  save(); render(); alert("اعتُمدت «"+x.name+"» في سجل المدارس المشترك.");
+}
+function archiveRegistrySchool(refId){
+  const ref=referenceSchoolById(refId); if(!ref||ref.archived) return;
+  if(!confirm("أرشفة «"+ref.name+"» من سجل المدارس المشترك؟ ستختفي من السجل ومدارس أولياء الأمور القريبة، وتبقى محفوظة قابلة للاستعادة ولن تُحذف، ولا تتأثر تفعيلات الشركات الحالية وطلابها.")) return;
+  const raw=registryEntryRaw(refId);
+  if(raw){ raw.archived=true; raw.archivedAt=new Date().toISOString(); }
+  else { state.schoolRegistryOverrides=state.schoolRegistryOverrides||{};
+    state.schoolRegistryOverrides[refId]=Object.assign({},state.schoolRegistryOverrides[refId],
+      {archived:true,archivedAt:new Date().toISOString()}); }
   save(); render();
-  alert("فُعّلت «"+ref.name+"» في خدمتك بسعر "+money(fee)+" ر.س شهرياً، وستظهر لأولياء الأمور القريبين عند اختيارهم المدرسة. عدّل إحداثياتها الدقيقة من زر تعديل إن لزم.");
+}
+function restoreRegistrySchool(refId){
+  const ref=referenceSchoolById(refId); if(!ref) return;
+  if(!confirm("استعادة «"+ref.name+"» إلى سجل المدارس المشترك؟")) return;
+  const raw=registryEntryRaw(refId);
+  if(raw){ raw.archived=false; raw.mergedInto=""; raw.restoredAt=new Date().toISOString(); }
+  else if(state.schoolRegistryOverrides&&state.schoolRegistryOverrides[refId]){
+    state.schoolRegistryOverrides[refId].archived=false;
+    state.schoolRegistryOverrides[refId].mergedInto=""; }
+  save(); render();
+}
+/* دمج مدرسة مكررة في مدرسة باقية: تنتقل تفعيلات الشركات إليها دون حذف */
+function mergeRegistrySchools(sourceId,targetId){
+  if(!sourceId||!targetId||sourceId===targetId) return {ok:false,reason:"same"};
+  const source=referenceSchoolById(sourceId), target=referenceSchoolById(targetId);
+  if(!source||!target||target.archived||target.mergedInto) return {ok:false,reason:"missing"};
+  let moved=0, archivedActivations=0;
+  (state.tenants||[]).forEach(t=>{
+    (t.schools||[]).forEach(school=>{
+      if(school.archived || !schoolMatchesReference(school,source)) return;
+      const already=(t.schools||[]).some(x=>x!==school && isActive(x) && schoolMatchesReference(x,target));
+      if(already){ school.archived=true; school.archivedAt=new Date().toISOString();
+        school.mergedIntoSchoolRefId=target.refId; archivedActivations++; }
+      else { school.refId=target.refId; school.name=target.name; school.city=target.city||school.city||"";
+        school.gender=target.gender||school.gender||""; school.stage=target.stage||school.stage||"";
+        school.district=target.district||school.district||"";
+        if(hasCoords(target)){ school.lat=target.lat; school.lng=target.lng; }
+        moved++; }
+    });
+  });
+  const raw=registryEntryRaw(sourceId);
+  if(raw){ raw.archived=true; raw.mergedInto=target.refId; raw.mergedAt=new Date().toISOString(); }
+  else { state.schoolRegistryOverrides=state.schoolRegistryOverrides||{};
+    state.schoolRegistryOverrides[sourceId]=Object.assign({},state.schoolRegistryOverrides[sourceId],
+      {archived:true,mergedInto:target.refId,mergedAt:new Date().toISOString()}); }
+  return {ok:true,moved,archivedActivations,source,target};
+}
+let mergeSourceRefId="";
+function openMergeRegistrySchool(refId){
+  const source=referenceSchoolById(refId); if(!source) return;
+  mergeSourceRefId=refId;
+  const candidates=findSchoolDuplicates(source,refId).slice(0,10);
+  openModal("دمج مدرسة مكررة في السجل",`<div class="space-y-3">
+    <p class="text-sm text-slate-300">دمج «<b class="text-white">${esc(source.name)}</b>» (${esc(source.city||"")}) في مدرسة باقية واحدة: تنتقل إليها تفعيلات الشركات بأسعارها، وتُؤرشف المكررة دون حذف.</p>
+    ${candidates.length?`<div><label class="lbl">مرشحات التكرار (نفس الاسم أو ضمن 300 متر)</label>
+      <div class="space-y-1">${candidates.map(x=>`<div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+        <span><b class="text-white">${esc(x.name)}</b>
+        <span class="block text-xs text-slate-400">${esc(x.city||"")} · ${esc(x.gender||"غير محدد")} · ${esc(x.stage||"غير محدد")}${x.sameName?" · نفس الاسم":""}${x.distanceKm!==null?" · على بعد "+Math.round(x.distanceKm*1000)+" متر":""}</span></span>
+        <button class="btn !py-1 text-xs" onclick="confirmMergeRegistrySchool('${esc(x.refId)}')">دمج فيها</button></div>`).join("")}</div></div>`:""}
+    <div><label class="lbl">أو ابحث عن المدرسة الباقية بالاسم</label>
+      <input id="mergeSearch" class="inp" placeholder="ابحث باسم المدرسة…" oninput="renderMergeTargets()"></div>
+    <div id="mergeTargets" class="space-y-1 max-h-64 overflow-y-auto"></div>
+    <button class="btn2 w-full" onclick="closeModal()">إلغاء</button></div>`);
+}
+function renderMergeTargets(){
+  const box=document.getElementById("mergeTargets"); if(!box) return;
+  const q=normalizeSchoolName((document.getElementById("mergeSearch")||{}).value||"");
+  if(!q){ box.innerHTML=""; return; }
+  const list=activeRegistrySchools().filter(x=>x.refId!==mergeSourceRefId&&normalizeSchoolName(x.name).includes(q)).slice(0,20);
+  box.innerHTML=list.map(x=>`<div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+    <span><b class="text-white">${esc(x.name)}</b>
+    <span class="block text-xs text-slate-400">${esc(x.city||"")}${x.district?" · حي "+esc(x.district):""} · ${esc(x.gender||"غير محدد")} · ${esc(x.stage||"غير محدد")}</span></span>
+    <button class="btn !py-1 text-xs" onclick="confirmMergeRegistrySchool('${esc(x.refId)}')">دمج فيها</button></div>`).join("")
+    ||'<p class="text-slate-500 text-sm">لا مدارس مطابقة.</p>';
+}
+function confirmMergeRegistrySchool(targetId){
+  const source=referenceSchoolById(mergeSourceRefId), target=referenceSchoolById(targetId);
+  if(!source||!target) return;
+  if(!confirm("دمج «"+source.name+"» في «"+target.name+"»؟ تنتقل تفعيلات الشركات إليها وتُؤرشف المكررة دون حذف.")) return;
+  const r=mergeRegistrySchools(mergeSourceRefId,targetId);
+  if(!r.ok){ alert("تعذر الدمج؛ تحقق من المدرستين."); return; }
+  save(); closeModal(); render();
+  alert("دُمجت «"+source.name+"» في «"+target.name+"»: نُقل "+r.moved+" تفعيل شركة"
+    +(r.archivedActivations?"، وأُرشف "+r.archivedActivations+" تفعيل مكرر لدى شركات تخدم الباقية أصلاً":"")+".");
+}
+function schoolRegistryOwnerPanel(){
+  const added=(state.schoolRegistry||[]).slice()
+    .sort((a,b)=>String(b.addedAt||"").localeCompare(String(a.addedAt||"")));
+  const pending=added.filter(x=>isActive(x)&&!x.mergedInto&&(x.status||"pending")==="pending");
+  const recent=added.filter(x=>isActive(x)&&!x.mergedInto).slice(0,20);
+  const archived=schoolRegistry().filter(x=>x.archived||x.mergedInto);
+  const row=x=>`<div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+    <span><b class="text-white">${esc(x.name)}</b> ${registryStatusBadge(x)}
+    <span class="block text-xs text-slate-400">${esc(x.city||"")}${x.district?" · حي "+esc(x.district):""} · ${esc(x.gender||"غير محدد")} · ${esc(x.stage||"غير محدد")}
+    ${x.addedByName?" · أضافتها "+esc(x.addedByName):""}${x.addedAt?" · "+esc(String(x.addedAt).slice(0,10)):""}
+    · ${companiesServingSchool(x).length} شركة تخدمها</span></span>
+    <span class="flex flex-wrap gap-2">
+      ${(x.status||"pending")==="pending"?`<button class="btn !py-1 text-xs" onclick="approveRegistrySchool('${esc(x.refId||x.id)}')">اعتماد</button>`:""}
+      <button class="btn2 !py-1 text-xs" onclick="openMergeRegistrySchool('${esc(x.refId||x.id)}')">دمج المكرر</button>
+      <button class="btnArchive !py-1 !px-2 text-xs" onclick="archiveRegistrySchool('${esc(x.refId||x.id)}')">أرشفة</button>
+    </span></div>`;
+  return `<div class="card">
+    <h3 class="font-black text-white mb-1">🏫 مراجعة سجل المدارس المشترك (${activeRegistrySchools().length} مدرسة نشطة)</h3>
+    <p class="text-xs text-slate-400 mb-3">المدارس التي تضيفها الشركات والمؤسسات والأفراد تصل هنا للمراجعة: اعتمدها، أو أرشفها، أو ادمج المكرر منها في مدرسة واحدة تنتقل إليها تفعيلات الشركات. لا حذف إطلاقاً.</p>
+    <h4 class="font-bold text-slate-200 mb-2">بانتظار الاعتماد (${pending.length})</h4>
+    <div class="space-y-2">${pending.map(row).join("")||'<p class="text-slate-500 text-sm">لا مدارس جديدة بانتظار الاعتماد.</p>'}</div>
+    ${recent.length?`<h4 class="font-bold text-slate-200 mt-4 mb-2">أحدث المدارس المضافة من المشتركين</h4>
+    <div class="space-y-2">${recent.map(row).join("")}</div>`:""}
+    ${archived.length?`<h4 class="font-bold text-slate-200 mt-4 mb-2">مدارس مؤرشفة أو مدمجة في السجل (${archived.length})</h4>
+    <div class="space-y-2">${archived.slice(0,20).map(x=>{const into=x.mergedInto?referenceSchoolById(x.mergedInto):null;
+      return `<div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/60 border border-slate-700 rounded-xl p-3 text-sm">
+      <span><b class="text-white">${esc(x.name)}</b>
+      <span class="block text-xs text-slate-400">${esc(x.city||"")} · ${into?"مدمجة في «"+esc(into.name)+"»":"مؤرشفة"}</span></span>
+      <button class="btn !py-1 text-xs" onclick="restoreRegistrySchool('${esc(x.refId)}')">استعادة</button></div>`;}).join("")}</div>`:""}
+  </div>`;
 }
 
 function normalizeState(){
   state.settings = Object.assign({schoolYearStart:"2026-08-23",schoolYearEnd:"2027-06-30",extraAdFee:100}, state.settings||{});
   state.plans=state.plans||[]; state.tenants=state.tenants||[]; state.ads=state.ads||[]; state.subscriptions=state.subscriptions||[];
+  state.schoolRegistry=Array.isArray(state.schoolRegistry)?state.schoolRegistry:[];
+  state.schoolRegistryOverrides=(state.schoolRegistryOverrides&&typeof state.schoolRegistryOverrides==="object")?state.schoolRegistryOverrides:{};
+  state.schoolRegistry.forEach(x=>{ x.refId=String(x.refId||x.id||uid("reg")).replace(/[^A-Za-z0-9_-]/g,"_"); x.id=String(x.id||x.refId).replace(/[^A-Za-z0-9_-]/g,"_");
+    x.city=x.city||""; x.gender=x.gender||""; x.stage=x.stage||""; x.district=x.district||"";
+    x.status=x.status||"pending"; x.lat=finiteCoord(x.lat); x.lng=finiteCoord(x.lng); });
   if(!Array.isArray(state.settings.academicYears) || !state.settings.academicYears.length){
     state.settings.academicYears=[{id:"year_"+state.settings.schoolYearStart.slice(0,4)+"_"+state.settings.schoolYearEnd.slice(0,4),
       name:state.settings.schoolYearStart.slice(0,4)+"/"+state.settings.schoolYearEnd.slice(0,4),
@@ -475,7 +657,7 @@ function download(name, content, type){
 }
 function backupTenant(id){
   const t=state.tenants.find(x=>x.id===id); if(!t) return;
-  download(`smart-bus-tenant-${id}-${today()}.json`, JSON.stringify({format:"smart-bus-tenant-backup",version:1,exportedAt:new Date().toISOString(),tenant:t},null,2));
+  download(`smart-bus-tenant-${id}-${today()}.json`, JSON.stringify({format:"smart-bus-tenant-backup",version:1,exportedAt:new Date().toISOString(),tenant:t,schoolRegistry:state.schoolRegistry||[],schoolRegistryOverrides:state.schoolRegistryOverrides||{}},null,2));
   state.lastBackupAt=new Date().toISOString(); save(); render();
 }
 function backupAll(){
@@ -493,7 +675,7 @@ async function backupEncrypted(scope, tenantId){
   if(!password||password.length<8){ alert("أُلغي: كلمة المرور قصيرة."); return; }
   const payload = scope==="all"
     ? {format:"smart-bus-full-backup",version:1,exportedAt:new Date().toISOString(),state}
-    : {format:"smart-bus-tenant-backup",version:1,exportedAt:new Date().toISOString(),tenant:state.tenants.find(t=>t.id===tenantId)};
+    : {format:"smart-bus-tenant-backup",version:1,exportedAt:new Date().toISOString(),tenant:state.tenants.find(t=>t.id===tenantId),schoolRegistry:state.schoolRegistry||[],schoolRegistryOverrides:state.schoolRegistryOverrides||{}};
   const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
   const key=await deriveKey(password,salt);
   const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(JSON.stringify(payload)));
@@ -521,7 +703,7 @@ async function restoreBackup(event){
     if(data.format==="smart-bus-full-backup" && data.state)
       summary=`نسخة شاملة: ${data.state.tenants.length} مشترك، ${data.state.ads.length} إعلان، صُدّرت ${esc(data.exportedAt||"")}. ستستبدل كل البيانات الحالية.`;
     else if(data.format==="smart-bus-tenant-backup" && data.tenant)
-      summary=`نسخة مشترك: ${esc(data.tenant.name)} — ${data.tenant.students.length} طالب، ${data.tenant.buses.length} باص. ستستبدل بيانات هذا المشترك.`;
+      summary=`نسخة مشترك: ${esc(data.tenant.name)} — ${data.tenant.students.length} طالب، ${data.tenant.buses.length} باص، وسجل مدارس مشترك فيه ${(data.schoolRegistry||[]).length} مدرسة مضافة يُدمج دون حذف. ستستبدل بيانات هذا المشترك.`;
     else { alert("ملف غير معروف."); return; }
     if(!confirm("معاينة الاستعادة:\n"+summary+"\n\nسيؤخذ نسخة إجبارية من الوضع الحالي أولاً. هل تتابع؟")) return;
     backupAll(); // نسخة إجبارية قبل الاستعادة
@@ -529,6 +711,12 @@ async function restoreBackup(event){
     else {
       const i=state.tenants.findIndex(t=>t.id===data.tenant.id);
       if(i>=0) state.tenants[i]=data.tenant; else state.tenants.push(data.tenant);
+      // سجل المدارس المشترك في نسخة المشترك يُدمج دون حذف ما أُضيف بعده
+      state.schoolRegistry=state.schoolRegistry||[];
+      (data.schoolRegistry||[]).forEach(x=>{ const id=x.refId||x.id;
+        const cur=state.schoolRegistry.find(y=>(y.refId||y.id)===id);
+        if(cur) Object.assign(cur,x); else state.schoolRegistry.push(x); });
+      state.schoolRegistryOverrides=Object.assign({},state.schoolRegistryOverrides||{},data.schoolRegistryOverrides||{});
     }
     normalizeState(); selectedAcademicYearId=state.settings.currentAcademicYearId; currentTenantId=(activeOnly(state.tenants)[0]||{}).id||null; save(); render();
     alert("تمت الاستعادة بنجاح.");
@@ -811,7 +999,7 @@ function addAcademicYear(e){
 function backupPanel(scope, tenantId){
   return `<div class="card">
     <h3 class="font-black text-white mb-2">💾 النسخة الاحتياطية ${scope==="all"?"الشاملة (مالك المنصة)":"للمشترك"}</h3>
-    <p class="text-xs text-slate-400 mb-3">آخر نسخة: ${state.lastBackupAt?esc(state.lastBackupAt.slice(0,10)):"لا توجد بعد"} — يُنصح بنسخة أسبوعية على الأقل، ونسخة إجبارية قبل الترحيل للسنة القادمة أو الاستعادة، وتشمل النسخ العناصر المؤرشفة والسنوات المؤرشفة.</p>
+    <p class="text-xs text-slate-400 mb-3">آخر نسخة: ${state.lastBackupAt?esc(state.lastBackupAt.slice(0,10)):"لا توجد بعد"} — يُنصح بنسخة أسبوعية على الأقل، ونسخة إجبارية قبل الترحيل للسنة القادمة أو الاستعادة، وتشمل النسخ العناصر المؤرشفة والسنوات المؤرشفة وسجل المدارس المشترك.</p>
     <div class="flex flex-wrap gap-2">
       <button class="btn" onclick="${scope==="all"?"backupAll()":`backupTenant('${tenantId}')`}">تحميل نسخة JSON</button>
       <button class="btn2" onclick="backupEncrypted('${scope}','${tenantId||""}')">نسخة مشفرة بكلمة مرور</button>
@@ -1017,8 +1205,9 @@ function viewOwner(){
       ${!a.free&&!a.paid?`<button class="btn !py-1 text-xs" onclick="markTenantAdPaid('${a.tenantId}','${a.id}')">تسجيل السداد وتفعيل</button>`:""}
     </div>`).join("")||'<p class="text-slate-500 text-sm">لا إعلانات مشتركين بعد.</p>'}</div>
   </div>
+  ${schoolRegistryOwnerPanel()}
   ${ownerArchivedPanel()}
-  ${backupPanel("all")}
+  ${backupPanel("all")} 
   <div class="card" style="border-color:var(--warn-line)">
     <h3 class="font-black text-white mb-2">🧹 تصفير البيانات</h3>
     <p class="text-xs text-slate-400 mb-3">يصفّر بيانات المنصة المحلية/التجريبية على هذا الجهاز ويعيد البيانات الافتراضية، بعد نسخة احتياطية إجبارية وتأكيد مزدوج. لا يمس حسابك الحقيقي في Firebase ولا بياناته.</p>
@@ -1066,7 +1255,7 @@ function viewTenant(){
       ${isHoliday(today(),t.holidays)?'<div class="card text-amber-300">اليوم عطلة (جمعة/سبت أو إجازة رسمية ممددة)؛ لا رحلات.</div>':''}`;
   }
   if(tenantTab==="schools") body=`<div class="card"><div class="flex justify-between mb-3"><h3 class="font-black text-white">المدارس</h3>
-    <button class="btn" onclick="editSchool()">+ مدرسة</button></div>
+    <button class="btn" onclick="editSchool()">+ إضافة مدرسة إلى السجل</button></div>
     ${activeOnly(t.schools).map(s=>`<div class="flex flex-wrap justify-between gap-2 border-t border-slate-700 py-2 text-sm">
       <span class="font-bold text-white">${esc(s.name)}</span><span>رسوم شهرية ${money(s.monthlyFee)} ر.س</span>
       <span>${approvedStudents(t).filter(x=>x.schoolId===s.id).length} طالب معتمد</span>
@@ -1567,8 +1756,8 @@ function viewParent(){
             <span class="text-xs ${comps.length?"text-emerald-300":"text-slate-500"}">${comps.length?comps.length+" شركة تخدمها — من "+money(comps[0].monthlyFee)+" ر.س شهرياً":"لا شركة تخدمها بعد"}</span>
             <button type="button" class="${parentSelectedRefId===x.refId?"btn":"btn2"} !py-1 text-xs" onclick="parentSelectedRefId='${x.refId}';parentSelectedTenantId='';render()">${parentSelectedRefId===x.refId?"✓ مختارة":"اختيار المدرسة"}</button>
           </span></div>`;}).join("")}</div>`
-    :`<p class="text-sm text-amber-300">لا مدارس مرجعية بحدود قطر ${parentRadiusKm} كم من عنوانك الافتراضي؛ تأكد من دقة دبوس عنوانك أو وسّع نطاق البحث أعلاه.</p>`}
-    <p class="text-[11px] text-slate-500 mt-2">المسافات تقريبية لأن إحداثيات المدارس المرجعية على مستوى المدينة، والقائمة مرجعية قابلة للإضافة وليست حصراً رسمياً كاملاً.</p>
+    :`<p class="text-sm text-amber-300">لا مدارس في السجل بحدود قطر ${parentRadiusKm} كم من عنوانك الافتراضي؛ تأكد من دقة دبوس عنوانك أو وسّع نطاق البحث أعلاه.</p>`}
+    <p class="text-[11px] text-slate-500 mt-2">المسافات تقريبية لبعض مدارس القائمة المرجعية، وسجل المدارس المشترك ينمو بما تضيفه الشركات بموقعها من الخريطة.</p>
   </div>
   ${selectedRef?`<div class="mb-4">
     <h4 class="font-black text-white mb-2">٢) اختر الشركة التي تخدم «${esc(selectedRef.name)}»</h4>
@@ -1926,7 +2115,7 @@ function restoreParentAddress(id){
   save(); render(); editParentProfile();
 }
 /* منتقي العنوان: بحث بالعنوان المختصر سبل، أو نقر/سحب دبوس على الخريطة، أو موقع الجهاز */
-let addressPicker={map:null,marker:null};
+let addressPicker={map:null,marker:null,label:"🏠 موقع البيت — اسحبني للضبط"};
 function editParentAddress(id){
   const profile=ensureParentProfile(tenant());
   const a=(profile.addresses||[]).find(x=>x.id===id)
@@ -1968,7 +2157,7 @@ function setAddressPickerPoint(lat,lng,center){
   if(addressPicker.map && window.L){
     if(!addressPicker.marker){
       addressPicker.marker=L.marker([lat,lng],{draggable:true}).addTo(addressPicker.map)
-        .bindPopup("🏠 موقع البيت — اسحبني للضبط");
+        .bindPopup(addressPicker.label||"📍 الموقع — اسحبني للضبط");
       addressPicker.marker.on("dragend",ev=>{
         const p=ev.target.getLatLng(); setAddressPickerPoint(p.lat,p.lng,false);
       });
@@ -1976,11 +2165,11 @@ function setAddressPickerPoint(lat,lng,center){
     if(center) addressPicker.map.setView([lat,lng],Math.max(addressPicker.map.getZoom(),16));
   }
 }
-function initAddressMap(lat,lng){
+function initAddressMap(lat,lng,label){
   const el=document.getElementById("addressMap"); if(!el) return;
-  addressPicker={map:null,marker:null};
+  addressPicker={map:null,marker:null,label:label||"🏠 موقع البيت — اسحبني للضبط"};
   if(!window.L){
-    el.innerHTML='<p class="text-sm text-amber-300 p-3">تعذر تحميل الخريطة؛ احفظ العنوان المختصر الآن وحدّد الإحداثيات لاحقاً من جهاز متصل.</p>';
+    el.innerHTML='<p class="text-sm text-amber-300 p-3">تعذر تحميل الخريطة؛ حدّد الإحداثيات لاحقاً من جهاز متصل.</p>';
     return;
   }
   try{
@@ -1997,7 +2186,7 @@ function initAddressMap(lat,lng){
     }
     setTimeout(()=>{ if(addressPicker.map) addressPicker.map.invalidateSize(); },120);
   }catch(e){
-    el.innerHTML='<p class="text-sm text-amber-300 p-3">تعذر تحميل الخريطة؛ احفظ العنوان المختصر الآن وحدّد الإحداثيات لاحقاً.</p>';
+    el.innerHTML='<p class="text-sm text-amber-300 p-3">تعذر تحميل الخريطة؛ حدّد الإحداثيات لاحقاً.</p>';
   }
 }
 function useMyLocationForAddress(silent){
@@ -2157,18 +2346,80 @@ function saveAd(e,id){ e.preventDefault(); const f=new FormData(e.target);
   save(); closeModal(); render(); }
 function editSchool(id){
   const t=tenant(); if(!id&&!limitCheck(t,"schools"))return;
-  const s=t.schools.find(x=>x.id===id)||{name:"",lat:"",lng:"",monthlyFee:450};
-  openModal(id?"تعديل مدرسة":"مدرسة جديدة",`<form onsubmit="saveSchool(event,'${id||""}')" class="space-y-3">
-    ${field("اسم المدرسة","name",s.name,"text","required")}
-    ${field("الرسوم الشهرية (ر.س)","monthlyFee",s.monthlyFee,"number","min=0")}
-    <div class="grid grid-cols-2 gap-3">${field("خط العرض","lat",s.lat,"number","step=any")}${field("خط الطول","lng",s.lng,"number","step=any")}</div>
-    <button class="btn w-full">حفظ</button></form>`);
+  const s=t.schools.find(x=>x.id===id);
+  if(id && s){
+    // مدرسة مفعّلة من السجل المشترك: بياناتها في السجل، والمشترك يعدّل سعره فقط
+    openModal("تعديل تفعيل مدرسة من السجل",`<form onsubmit="saveSchool(event,'${esc(id)}')" class="space-y-3">
+      <p class="text-sm text-slate-300"><b class="text-white">${esc(s.name)}</b>
+      <span class="block text-xs text-slate-400">${esc(s.city||"")}${s.district?" · حي "+esc(s.district):""} · ${esc(s.gender||"غير محدد")} · ${esc(s.stage||"غير محدد")} — بيانات المدرسة وموقعها في سجل المدارس المشترك وتُدخل مرة واحدة، ويراجعها مالك المنصة.</span></p>
+      ${field("رسومك الشهرية (ر.س)","monthlyFee",s.monthlyFee,"number","min=0")}
+      <button class="btn w-full">حفظ السعر</button></form>`);
+    return;
+  }
+  const cities=[...new Set(activeRegistrySchools().map(x=>x.city).filter(Boolean))];
+  openModal("إضافة مدرسة إلى سجل المدارس المشترك",`<form onsubmit="saveSchool(event,'')" class="space-y-3">
+    <p class="text-xs text-slate-400">تُحفظ المدرسة مرة واحدة في سجل المنصة بموقعها من الخريطة، فتجدها الشركات الأخرى جاهزة وتفعّلها بسعرها. قبل الحفظ يبحث النظام عن تكرار بنفس الاسم أو ضمن 300 متر من الدبوس فيعرض الموجودة بدل إنشاء نسخة.</p>
+    ${field("اسم المدرسة","name","","text","required")}
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="lbl">المدينة</label><input class="inp" name="city" list="registryCities" required placeholder="مثال: الأحساء">
+      <datalist id="registryCities">${cities.map(c=>`<option value="${esc(c)}">`).join("")}</datalist></div>
+      ${field("الحي (اختياري)","district","")}
+    </div>
+    <div class="grid grid-cols-2 gap-3">
+      <div><label class="lbl">الجنس</label><select class="inp" name="gender">${["بنين","بنات","بنين وبنات"].map(x=>`<option>${x}</option>`).join("")}</select></div>
+      <div><label class="lbl">المرحلة</label><select class="inp" name="stage">${["رياض أطفال","ابتدائي","متوسط","ثانوي","متعدد المراحل"].map(x=>`<option>${x}</option>`).join("")}</select></div>
+    </div>
+    ${field("سعرك الشهري لتفعيلها في خدمتك (ر.س)","monthlyFee",350,"number","min=0")}
+    <div>
+      <label class="lbl">موقع المدرسة من الخريطة: انقر مكانها أو اسحب الدبوس</label>
+      <div id="addressMap" class="addrMap"></div>
+      <div class="flex flex-wrap items-center gap-2 mt-2">
+        <button type="button" class="btn2 !py-1 text-sm" onclick="useMyLocationForAddress()">📍 موقعي الحالي</button>
+        <span id="addressCoords" class="text-xs text-slate-400">لم يُحدد موقع بعد؛ انقر الخريطة أو استخدم موقعك الحالي.</span>
+      </div>
+      <p id="addressLocMsg" class="text-xs text-slate-500 mt-1"></p>
+    </div>
+    <input type="hidden" name="lat" value=""><input type="hidden" name="lng" value="">
+    <button class="btn w-full">فحص التكرار وحفظ في السجل وتفعيل لخدمتي</button></form>`);
+  setTimeout(()=>initAddressMap(null,null,"🏫 موقع المدرسة — اسحبني للضبط"),60);
+}
+function showSchoolDuplicates(dups,fee){
+  openModal("المدرسة موجودة في السجل — لا تكرار",`<div class="space-y-3">
+    <p class="text-sm text-slate-300">وجد النظام مدرسة بنفس الاسم أو ضمن 300 متر من الدبوس، فلم تُنشأ نسخة جديدة. اختر الموجودة وفعّلها لخدمتك بسعرك:</p>
+    <div class="space-y-1 max-h-96 overflow-y-auto">
+    ${dups.slice(0,20).map(x=>`<div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700 py-2 text-sm">
+      <span><b class="text-white">${esc(x.name)}</b> ${registryStatusBadge(x)}
+      <span class="block text-xs text-slate-400">${esc(x.city||"")}${x.district?" · حي "+esc(x.district):""} · ${esc(x.gender||"غير محدد")} · ${esc(x.stage||"غير محدد")}${x.sameName?" · نفس الاسم":""}${x.distanceKm!==null?" · على بعد "+Math.round(x.distanceKm*1000)+" متر من الدبوس":""}</span></span>
+      <span class="flex items-center gap-2"><input id="dupfee-${esc(x.refId)}" type="number" min="0" value="${esc(fee)}" class="inp !w-24 !py-1" aria-label="السعر الشهري">
+      <button class="btn !py-1 text-xs" onclick="activateReferenceSchool('${esc(x.refId)}','dupfee-${esc(x.refId)}')">تفعيل لخدمتي</button></span>
+    </div>`).join("")}</div>
+    ${dups.length>20?`<p class="text-xs text-slate-500">و${dups.length-20} مدرسة أخرى قريبة؛ ابحث في السجل باسم المدرسة لتصفيتها.</p>`:""}
+    <button class="btn2 w-full" onclick="closeModal()">إلغاء</button></div>`);
 }
 function saveSchool(e,id){ e.preventDefault(); const f=new FormData(e.target), t=tenant();
-  const data={name:f.get("name"),monthlyFee:parseFloat(f.get("monthlyFee"))||0,lat:finiteCoord(f.get("lat")),lng:finiteCoord(f.get("lng"))};
-  if(id) Object.assign(t.schools.find(s=>s.id===id),data);
-  else t.schools.push(Object.assign({id:uid("s")},data));
-  save(); closeModal(); render(); }
+  if(id){ const s=t.schools.find(x=>x.id===id);
+    if(s) s.monthlyFee=parseFloat(f.get("monthlyFee"))||0;
+    save(); closeModal(); render(); return; }
+  const data={name:String(f.get("name")||"").trim(),city:String(f.get("city")||"").trim(),
+    district:String(f.get("district")||"").trim(),gender:f.get("gender")||"",stage:f.get("stage")||"",
+    lat:finiteCoord(f.get("lat")),lng:finiteCoord(f.get("lng"))};
+  const fee=parseFloat(f.get("monthlyFee"))||0;
+  if(!data.name||!data.city){ alert("أدخل اسم المدرسة ومدينتها."); return; }
+  if(data.lat===null||data.lng===null){ alert("حدّد موقع المدرسة من الخريطة بنقر مكانها أو بسحب الدبوس أو بموقعك الحالي قبل الحفظ."); return; }
+  const dups=findSchoolDuplicates(data);
+  if(dups.length){ showSchoolDuplicates(dups,fee); return; }
+  if(!limitCheck(t,"schools")) return;
+  const entry=Object.assign({id:uid("reg"),status:"pending",addedByTenantId:t.id,addedByName:t.name,
+    addedAt:new Date().toISOString()},data);
+  entry.refId=entry.id;
+  state.schoolRegistry=state.schoolRegistry||[];
+  state.schoolRegistry.push(entry);
+  const r=activateRegistrySchool(t,entry,fee);
+  save(); closeModal(); render();
+  alert(r==="ok"
+    ? "أُضيفت «"+entry.name+"» مرة واحدة إلى سجل المدارس المشترك وفُعّلت في خدمتك بسعر "+money(fee)+" ر.س شهرياً، وستجدها الشركات الأخرى جاهزة. حالتها بانتظار اعتماد مالك المنصة."
+    : "أُضيفت «"+entry.name+"» إلى سجل المدارس المشترك بانتظار اعتماد مالك المنصة.");
+}
 function editBus(id){
   const t=tenant(); if(!id&&!limitCheck(t,"buses"))return;
   const b=t.buses.find(x=>x.id===id)||{plate:"",capacity:30,depotLat:"",depotLng:"",schoolId:activeOnly(t.schools)[0]?.id||"",driverId:""};
