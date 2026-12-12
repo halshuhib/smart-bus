@@ -214,9 +214,9 @@ function seedState(){
   const t2 = demoTenant("t2","مؤسسة الأجيال التعليمية","مؤسسة","plan_basic","تجريبي","2027-01-15");
   return {
     plans:[
-      {id:"plan_basic",name:"الأساسية",price:199,period:"سنة دراسية",maxSchools:1,maxBuses:3,maxStudents:90,maxDrivers:3},
-      {id:"plan_pro",name:"الاحترافية",price:499,period:"سنة دراسية",maxSchools:5,maxBuses:15,maxStudents:600,maxDrivers:15},
-      {id:"plan_individual",name:"الأفراد",price:79,period:"سنة دراسية",maxSchools:1,maxBuses:1,maxStudents:30,maxDrivers:1}
+      {id:"plan_basic",name:"الأساسية",price:199,period:"سنة دراسية",maxBuses:3,maxStudents:90,maxDrivers:3},
+      {id:"plan_pro",name:"الاحترافية",price:499,period:"سنة دراسية",maxBuses:15,maxStudents:600,maxDrivers:15},
+      {id:"plan_individual",name:"الأفراد",price:79,period:"سنة دراسية",maxBuses:1,maxStudents:30,maxDrivers:1}
     ],
     tenants:[t1,t2],
     ads:[{id:"ad1",advertiser:"مكتبة المعرفة",text:"خصم العودة للمدارس حتى 30٪",imageUrl:"",linkUrl:"https://example.com",startsAt:today(),endsAt:"2027-12-31",price:500,paid:true,active:true}],
@@ -419,7 +419,6 @@ function applyCatalogFilters(){
 }
 function activateRegistrySchool(t,ref,fee){
   if(activeOnly(t.schools).some(s=>schoolMatchesReference(s,ref))) return "already";
-  if(!limitCheck(t,"schools")) return "limit";
   t.schools.push({id:uid("s"),refId:ref.refId,name:ref.name,city:ref.city||"",gender:ref.gender||"",
     stage:ref.stage||"",district:ref.district||"",lat:ref.lat,lng:ref.lng,monthlyFee:fee});
   return "ok";
@@ -1087,7 +1086,7 @@ function viewVisitor(){
       <div class="font-black text-lg">${esc(p.name)}</div>
       <div class="text-3xl font-black my-2" style="color:var(--teal)">${money(p.price)} <span class="text-sm">ر.س/${esc(p.period)}</span></div>
       <ul class="text-sm text-slate-300 space-y-1">
-        <li>${p.maxSchools} مدرسة</li><li>${p.maxBuses} باص</li><li>${p.maxStudents} طالب</li><li>${p.maxDrivers} سائق</li>
+        <li>مدارس بلا حد</li><li>${p.maxBuses} باص</li><li>${p.maxStudents} طالب</li><li>${p.maxDrivers} سائق</li>
       </ul>
       <button class="btn w-full mt-4" onclick="requestSubscribe('${p.id}')">اطلب الاشتراك</button></div>`).join("")}
     </div>
@@ -1174,7 +1173,7 @@ function viewOwner(){
     <button class="btn" onclick="editPlan()">+ خطة</button></div>
     <div class="grid md:grid-cols-3 gap-3">${activeOnly(state.plans).map(p=>`<div class="bg-slate-900/60 border border-slate-700 rounded-xl p-3">
       <div class="font-black text-white">${esc(p.name)} — ${money(p.price)} ر.س/${esc(p.period)}</div>
-      <div class="text-xs text-slate-400 mt-1">مدارس ${p.maxSchools} · باصات ${p.maxBuses} · طلاب ${p.maxStudents} · سائقون ${p.maxDrivers}</div>
+      <div class="text-xs text-slate-400 mt-1">مدارس بلا حد · باصات ${p.maxBuses} · طلاب ${p.maxStudents} · سائقون ${p.maxDrivers}</div>
       <div class="flex gap-2 mt-2"><button class="btn2 !py-1 text-xs" onclick="editPlan('${p.id}')">تعديل</button>
       ${archiveBtn("plan",p.id)}</div></div>`).join("")}</div>
   </div>
@@ -1232,7 +1231,7 @@ function setSubStatus(id,v){ const s=state.subscriptions.find(x=>x.id===id); s.s
 
 /* ---------- لوحة مدير المشترك ---------- */
 function limitCheck(t,kind){
-  const p=planOf(t), map={schools:p.maxSchools,buses:p.maxBuses,students:p.maxStudents,drivers:p.maxDrivers};
+  const p=planOf(t), map={buses:p.maxBuses,students:p.maxStudents,drivers:p.maxDrivers};
   const count=kind==="students"?approvedStudents(t).length:activeOnly(t[kind]).length;
   if(count>=(map[kind]||Infinity)){ alert(`بلغت حد خطتك (${map[kind]}). رقِّ الخطة من مالك المنصة.`); return false; }
   return true;
@@ -2307,19 +2306,19 @@ function saveTenant(e,id){ e.preventDefault(); const f=new FormData(e.target);
   else { const t=Object.assign(demoTenant(uid("t"),"","","",""),data); state.tenants.push(t); currentTenantId=t.id; }
   save(); closeModal(); render(); }
 function editPlan(id){
-  const p=state.plans.find(x=>x.id===id)||{name:"",price:0,period:"سنة دراسية",maxSchools:1,maxBuses:1,maxStudents:30,maxDrivers:1};
+  const p=state.plans.find(x=>x.id===id)||{name:"",price:0,period:"سنة دراسية",maxBuses:1,maxStudents:30,maxDrivers:1};
   openModal(id?"تعديل خطة":"خطة جديدة",`<form onsubmit="savePlan(event,'${id||""}')" class="space-y-3">
     ${field("اسم الخطة","name",p.name,"text","required")}${field("السعر للسنة الدراسية (ر.س)","price",p.price,"number","min=0")}
     <p class="text-xs text-slate-500">الفترة: سنة دراسية ${esc(schoolYear().schoolYearStart)} ← ${esc(schoolYear().schoolYearEnd)} (تُضبط من إعدادات المنصة).</p>
-    <div class="grid grid-cols-2 gap-3">${field("حد المدارس","maxSchools",p.maxSchools,"number","min=0")}
-    ${field("حد الباصات","maxBuses",p.maxBuses,"number","min=0")}
+    <p class="text-xs text-slate-500">إضافة المدارس إلى السجل المشترك وتفعيلها بلا حد ولا علاقة لها بالخطة.</p>
+    <div class="grid grid-cols-2 gap-3">    ${field("حد الباصات","maxBuses",p.maxBuses,"number","min=0")}
     ${field("حد الطلاب","maxStudents",p.maxStudents,"number","min=0")}
     ${field("حد السائقين","maxDrivers",p.maxDrivers,"number","min=0")}</div>
     <button class="btn w-full">حفظ</button></form>`);
 }
 function savePlan(e,id){ e.preventDefault(); const f=new FormData(e.target);
   const data={name:f.get("name"),price:parseFloat(f.get("price"))||0,period:"سنة دراسية",
-    maxSchools:+f.get("maxSchools")||0,maxBuses:+f.get("maxBuses")||0,
+    maxBuses:+f.get("maxBuses")||0,
     maxStudents:+f.get("maxStudents")||0,maxDrivers:+f.get("maxDrivers")||0};
   if(id) Object.assign(state.plans.find(p=>p.id===id),data);
   else state.plans.push(Object.assign({id:uid("plan")},data));
@@ -2345,7 +2344,7 @@ function saveAd(e,id){ e.preventDefault(); const f=new FormData(e.target);
   else state.ads.push(Object.assign({id:uid("ad")},data));
   save(); closeModal(); render(); }
 function editSchool(id){
-  const t=tenant(); if(!id&&!limitCheck(t,"schools"))return;
+  const t=tenant();
   const s=t.schools.find(x=>x.id===id);
   if(id && s){
     // مدرسة مفعّلة من السجل المشترك: بياناتها في السجل، والمشترك يعدّل سعره فقط
@@ -2408,7 +2407,6 @@ function saveSchool(e,id){ e.preventDefault(); const f=new FormData(e.target), t
   if(data.lat===null||data.lng===null){ alert("حدّد موقع المدرسة من الخريطة بنقر مكانها أو بسحب الدبوس أو بموقعك الحالي قبل الحفظ."); return; }
   const dups=findSchoolDuplicates(data);
   if(dups.length){ showSchoolDuplicates(dups,fee); return; }
-  if(!limitCheck(t,"schools")) return;
   const entry=Object.assign({id:uid("reg"),status:"pending",addedByTenantId:t.id,addedByName:t.name,
     addedAt:new Date().toISOString()},data);
   entry.refId=entry.id;
