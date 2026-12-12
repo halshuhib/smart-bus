@@ -225,6 +225,19 @@ function emptyState(){
     parentProfiles:[],schoolRegistry:[],schoolRegistryOverrides:{},lastBackupAt:null};
 }
 let state = emptyState(); // البيانات الحقيقية تأتي من Firestore، لا من هذا الجهاز
+/* الخطط المعروضة للزائر: السحابية إن وُجدت، وإلا الافتراضية فوراً قبل زرعها عند أول دخول مالك.
+   عرض فقط دون إدخالها في state حتى لا يحاول غير المالك كتابتها في Firestore. */
+function visiblePlans(){
+  const cloud=activeOnly(state.plans);
+  return cloud.length?cloud:platformDefaults().plans;
+}
+function planById(planId){
+  return state.plans.find(p=>p.id===planId) || platformDefaults().plans.find(p=>p.id===planId) || null;
+}
+function scrollToPlans(){
+  const el=document.getElementById("plans");
+  if(el) el.scrollIntoView({behavior:"smooth",block:"start"});
+}
 
 /* ---------- ملف ولي الأمر وعناوينه ---------- */
 // العنوان الوطني المختصر (سبل SPL): 4 حروف لاتينية ثم 4 أرقام، مثال RRRD2929.
@@ -1086,7 +1099,7 @@ function setTheme(name){
   const sel=document.getElementById("themeSelect"); if(sel) sel.value=name;
 }
 function tenant(){ return state.tenants.find(t=>t.id===currentTenantId && isActive(t)) || activeOnly(state.tenants)[0]; }
-function planOf(t){ return state.plans.find(p=>p.id===t.planId) || {}; }
+function planOf(t){ return planById(t.planId) || {}; }
 
 /* ---------- البنر الإعلاني ---------- */
 function activeAd(){
@@ -1570,7 +1583,7 @@ function viewVisitor(){
         <p class="font-black mt-3" style="color:var(--warn-ink)">الخطة سنوية دراسية: من ${esc(schoolYear().schoolYearStart)} إلى ${esc(schoolYear().schoolYearEnd)}</p>
         <div class="flex flex-wrap gap-3 mt-6">
           <button class="btn" onclick="showLogin()">تسجيل الدخول</button>
-          <a class="btn2" href="#plans">اطلب الاشتراك</a>
+          <button class="btn2" onclick="scrollToPlans()">اطلب الاشتراك</button>
         </div>
       </div>
       <div class="card !p-6">
@@ -1623,7 +1636,7 @@ function viewVisitor(){
     <h3 class="font-black text-2xl text-center">خطط الاشتراك للسنة الدراسية</h3>
     <p class="text-center font-bold mt-1" style="color:var(--warn-ink)">${esc(schoolYear().schoolYearStart)} ← ${esc(schoolYear().schoolYearEnd)}</p>
     <div class="grid md:grid-cols-3 gap-4 mt-6">
-    ${activeOnly(state.plans).map(p=>`<div class="rounded-3xl border p-5 text-center" style="border-color:var(--line);background:var(--card2)">
+    ${visiblePlans().map(p=>`<div class="rounded-3xl border p-5 text-center" style="border-color:var(--line);background:var(--card2)">
       <div class="font-black text-lg">${esc(p.name)}</div>
       <div class="text-3xl font-black my-2" style="color:var(--teal)">${money(p.price)} <span class="text-sm">ر.س/${esc(p.period)}</span></div>
       <ul class="text-sm text-slate-300 space-y-1">
@@ -1638,13 +1651,14 @@ function viewVisitor(){
     <h3 class="font-black text-2xl md:text-3xl text-white">جاهز تطمئن على جولة طلابك كل يوم؟</h3>
     <p class="mt-2 opacity-90">اشترك كشركة نقل أو مؤسسة تعليمية أو فرد، وابدأ سنتك الدراسية منظمة وآمنة.</p>
     <div class="flex flex-wrap justify-center gap-3 mt-5">
-      <a class="btn" style="background:var(--amber);color:var(--accent-ink)" href="#plans">اختر خطتك واشترك</a>
+      <button class="btn" style="background:var(--amber);color:var(--accent-ink)" onclick="scrollToPlans()">اختر خطتك واشترك</button>
       <button class="btn2" onclick="showLogin()">دخول المشتركين</button>
     </div>
   </section>`;
 }
 function requestSubscribe(planId){
-  const p=state.plans.find(x=>x.id===planId);
+  const p=planById(planId);
+  if(!p){ alert("الخطة المختارة غير متاحة حالياً؛ اختر خطة من قسم الخطط."); scrollToPlans(); return; }
   openModal("طلب اشتراك — "+esc(p.name), `
     <form onsubmit="submitSubscribe(event,'${planId}')" class="space-y-3">
       <div><label class="lbl">الاسم / الجهة</label><input required class="inp" name="name"></div>
@@ -1661,14 +1675,16 @@ async function submitSubscribe(e,planId){
   const f=new FormData(e.target);
   if(!firebaseReady||!auth||!db){ alert("الخدمة غير متصلة بقاعدة البيانات حالياً؛ حاول لاحقاً أو تواصل مع مالك المنصة."); return; }
   if(currentUser){ alert("أنت مسجل الدخول أصلاً؛ لطلب اشتراك إضافي تواصل مع مالك المنصة."); return; }
+  const plan=planById(planId);
+  if(!plan){ alert("الخطة المختارة غير متاحة حالياً؛ اختر خطة من قسم الخطط."); return; }
   const email=String(f.get("email")||"").trim().toLowerCase();
   try{
     const cred=await auth.createUserWithEmailAndPassword(email,f.get("password"));
-    const t=newTenant(uid("t"),f.get("name"),f.get("type"),planId,"تجريبي",schoolYear().schoolYearEnd);
+    const t=newTenant(uid("t"),f.get("name"),f.get("type"),plan.id,"تجريبي",schoolYear().schoolYearEnd);
     t.startsAt=schoolYear().schoolYearStart; t.contactEmail=email; t.contactPhone=f.get("phone");
     const core=Object.assign({},t);
     TENANT_SUBCOLLECTIONS.forEach(k=>delete core[k]); delete core.attendance;
-    const sub={id:uid("sub"),tenantId:t.id,planId,amount:0,status:"تجريبي",startsAt:t.startsAt,endsAt:t.endsAt};
+    const sub={id:uid("sub"),tenantId:t.id,planId:plan.id,amount:0,status:"تجريبي",startsAt:t.startsAt,endsAt:t.endsAt};
     await db.collection("tenants").doc(t.id).set(core); // أولاً حتى تراه قواعد الاشتراك والملف
     const batch=db.batch();
     batch.set(db.collection("subscriptions").doc(sub.id),sub);

@@ -212,3 +212,29 @@ assert(html.includes("submitSubscribe"), "طلب الاشتراك موجود");
 assert(html.includes("smartBusTheme"), "الثيمات باقية");
 assert(html.includes("إظهار أو إخفاء كلمة المرور"), "عين كلمة المرور باقية");
 console.log("✓ منتج فعلي: لا تجريبي، والدخول والاشتراك والثيمات والعين باقية");
+
+// خطط الزائر قبل زرعها سحابياً: تظهر الافتراضية فوراً دون إدخالها في state
+{
+  const start = html.indexOf("function platformDefaults()");
+  const end = html.indexOf("/* ---------- ملف ولي الأمر");
+  const sb2 = { console };
+  vm.createContext(sb2);
+  vm.runInContext(`
+    const isActive = x => x && !x.archived;
+    const activeOnly = list => (list || []).filter(isActive);
+    ${html.slice(start, end)}
+    state = emptyState();
+  `, sb2);
+  const shown = vm.runInContext("visiblePlans()", sb2);
+  assert(shown.length === 3, "ثلاث خطط افتراضية تظهر للزائر عند فراغ plans");
+  assert(shown.map(p => p.id).join(",") === "plan_basic,plan_pro,plan_individual", "معرفات الخطط الافتراضية ثابتة لتطابق الزرع لاحقاً");
+  assert(vm.runInContext("state.plans.length", sb2) === 0, "العرض لا يدخل الخطط في state فلا تُكتب سحابياً بغير المالك");
+  assert(vm.runInContext('planById("plan_pro").maxBuses', sb2) === 15, "طلب الاشتراك يجد الخطة الافتراضية وحدودها");
+  assert(vm.runInContext('planById("nope")', sb2) === null, "خطة غير موجودة ترد null");
+  vm.runInContext('state.plans = [{id:"plan_custom",name:"مخصصة",price:1,maxBuses:1,maxStudents:1,maxDrivers:1}]', sb2);
+  assert(vm.runInContext("visiblePlans()[0].id", sb2) === "plan_custom", "الخطط السحابية تتقدم على الافتراضية متى وُجدت");
+  assert(html.includes('onclick="scrollToPlans()">اختر خطتك واشترك</button>'), "زر اختر خطتك يمرر لقسم الخطط");
+  assert(html.includes("${visiblePlans().map(p=>"), "قسم الخطط يعرض visiblePlans");
+  assert(html.includes("const p=planById(planId);"), "نموذج طلب الاشتراك يفتح بالخطة الافتراضية");
+  console.log("✓ خطط افتراضية للزائر قبل الزرع، وزر اشتراك فاعل");
+}
