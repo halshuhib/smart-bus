@@ -172,9 +172,9 @@ console.log("✓ firestore.rules: النموذج كامل ولا حذف ولا �
   };
   const sb = {
     console, setTimeout, clearTimeout,
-    db: mockDb, demoSession: false, alert: () => {},
+    db: mockDb, alert: () => {},
     today: () => "2026-12-12",
-    seedState: () => state, normalizeState: () => {},
+    platformDefaults: () => ({plans: state.plans, settings: state.settings}), normalizeState: () => {},
     activeOnly: list => (list || []).filter(x => x && !x.archived),
     render: () => {}, updateBusMarker: () => false, role: "tenant"
   };
@@ -199,3 +199,16 @@ console.log("✓ firestore.rules: النموذج كامل ولا حذف ولا �
   console.log("✓ flushCloudSync: فروق فقط، أرشفة بالدمج، وفلترة صلاحيات الدور");
   console.log("\nاكتملت كل الاختبارات بنجاح.");
 })().catch(e => { console.error(e); process.exit(1); });
+
+// منتج فعلي: لا مستخدمون افتراضيون ولا وضع تجريبي ولا تصفير ولا تبديل دور
+["DEMO_USERS","demoLogin","demoUsersPanel","demoSession","demoMode","seedDemoState","seedState",
+ "switchRole","resetDataStep1","roleSelect","smartBusDemoStateV1","smartBusStateV1",
+ "مستخدمون افتراضيون للتجربة","حساب تجريبي","تصفير البيانات","تبديل الدور التجريبي",
+ "demo-owner@example.com","demo-parent@example.com","0551112233"
+].forEach(x => assert(!html.includes(x), "لا مرجع تجريبي متبقٍ: " + x));
+assert(html.includes("function showLogin()"), "الدخول الحقيقي موجود");
+assert(html.includes("doParentSignup"), "إنشاء ولي الأمر موجود");
+assert(html.includes("submitSubscribe"), "طلب الاشتراك موجود");
+assert(html.includes("smartBusTheme"), "الثيمات باقية");
+assert(html.includes("إظهار أو إخفاء كلمة المرور"), "عين كلمة المرور باقية");
+console.log("✓ منتج فعلي: لا تجريبي، والدخول والاشتراك والثيمات والعين باقية");

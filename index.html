@@ -80,20 +80,13 @@
       <p class="text-xs text-slate-400">منصة إدارة النقل المدرسي للشركات والمؤسسات والأفراد</p></div>
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <span id="modeBadge" class="text-xs bg-amber-100 text-amber-800 border border-amber-300 rounded-full px-3 py-1.5 font-bold">وضع تجريبي محلي</span>
+      <span id="modeBadge" class="text-xs bg-amber-100 text-amber-800 border border-amber-300 rounded-full px-3 py-1.5 font-bold">متصل بـ Firebase</span>
       <span id="welcome" class="hidden font-black text-teal-800 text-sm bg-teal-50 border border-teal-200 rounded-full px-3 py-1.5"></span>
       <label class="flex items-center gap-1 text-sm font-bold" title="اختيار ثيم الألوان">🎨
         <select id="themeSelect" class="inp !w-auto" onchange="setTheme(this.value)" aria-label="اختيار ثيم الألوان">
           <option value="warm">دافئ</option><option value="green">أخضر</option><option value="blue">أزرق</option>
           <option value="purple">بنفسجي</option><option value="dark">داكن</option>
         </select></label>
-      <select id="roleSelect" class="inp !w-auto" onchange="switchRole(this.value)" aria-label="تبديل الدور التجريبي" title="للوضع التجريبي فقط">
-        <option value="visitor">زائر</option>
-        <option value="owner">مالك المنصة</option>
-        <option value="tenant">مدير مشترك</option>
-        <option value="driver">سائق</option>
-        <option value="parent">ولي أمر</option>
-      </select>
       <button id="authBtn" class="btn" onclick="showLogin()">تسجيل الدخول</button>
     </div>
   </div>
@@ -131,9 +124,9 @@
 /* ============================================================
    حافلتي الذكية — النسخة الإنتاجية الأولى
    مجاني بالكامل: GitHub Pages + Firebase Spark
-   لربط Firebase الحقيقي: استبدل قيم SMART_BUS_FIREBASE_CONFIG
-   بإعدادات تطبيق الويب من Firebase Console، وانشر firestore.rules.
-   ما دامت القيم placeholder يعمل النظام بوضع تجريبي محلي.
+   الدخول الحقيقي عبر Firebase Authentication فقط، والبيانات في
+   Firestore بقواعد firestore.rules المنشورة؛ لا وضع محلي ولا مستخدمون
+   افتراضيون. الصفة تُحدد من حساب الداخل واشتراكه.
    ============================================================ */
 const SMART_BUS_FIREBASE_CONFIG = {
   apiKey: "AIzaSyB8e9P1xu8j7W6NXPYyF27IGVsV53HmMOw",
@@ -207,61 +200,31 @@ function studentMonthDue(tenant, student, monthKey){
   return Math.max(0, Math.round(fee * (1 - Math.min(100,pct)/100)));
 }
 
-/* ---------- الحالة والبيانات الافتراضية ---------- */
-const LS_KEY = "smartBusStateV1";
-function demoTenant(id, name, type, planId, status, endsAt){
+/* ---------- الحالة وإعدادات المنصة الأولية ---------- */
+// خطط وإعدادات أولية تُزرع في Firestore عند أول دخول مالك إن فرغت فقط؛
+// لا مشتركين ولا بيانات تشغيل افتراضية، وكل البيانات الحقيقية من Firestore.
+function newTenant(id, name, type, planId, status, endsAt){
   return { id, name, type, planId, status, endsAt, startsAt:"", contactEmail:"", contactPhone:"",
     schools:[], buses:[], drivers:[], students:[], holidays:[], payments:[], notes:[], attendance:{}, adsOwn:[], yearArchives:[],
     discounts:{ general:{month:"",pct:0}, earlyBirdPct:10, fullTermPct:15 } };
 }
-function seedState(){
-  const t1 = demoTenant("t1","شركة النقل المدرسي الحديث","شركة","plan_pro","نشط","2027-06-30");
-  t1.schools = [
-    {id:"s1",name:"مدرسة النور الأهلية",lat:24.7136,lng:46.6753,monthlyFee:450},
-    {id:"s2",name:"مدرسة الأفق العالمية",lat:24.7743,lng:46.7386,monthlyFee:600}
-  ];
-  t1.buses = [{id:"b1",plate:"أ ب ج 1234",capacity:30,depotLat:24.70,depotLng:46.66,schoolId:"s1",driverId:"d1",liveLat:null,liveLng:null,liveAt:null}];
-  t1.drivers = [{id:"d1",name:"محمد السائق",phone:"0550000001",email:"driver@example.com",busId:"b1",photoUrl:"",status:"نشط"}];
-  t1.students = [
-    {id:"st1",name:"سارة العتيبي",schoolId:"s1",busId:"b1",parentName:"أبو سارة",parentPhone:"0551112233",parentEmail:"parent@example.com",grade:"الرابع الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.7200,lng:46.6800,homeLng:46.6800,earlyBird:true,fullTermPaid:false,permanentDiscountPct:0,exempt:false},
-    {id:"st2",name:"خالد الشمري",schoolId:"s1",busId:"b1",parentName:"أبو خالد",parentPhone:"0552223344",parentEmail:"",grade:"الثاني الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.7050,homeLng:46.6700,earlyBird:false,fullTermPaid:true,permanentDiscountPct:0,exempt:false},
-    {id:"st3",name:"نورة القحطاني",schoolId:"s1",busId:"b1",parentName:"أم نورة",parentPhone:"0553334455",parentEmail:"",grade:"الخامس الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.7300,homeLng:46.6900,earlyBird:false,fullTermPaid:false,permanentDiscountPct:20,exempt:false}
-  ];
-  t1.holidays = [{id:"h1",name:"إجازة منتصف الفصل",date:"2027-01-04"}]; // اثنين: يمدد الأحد والاثنين
-  const m = today().slice(0,7);
-  t1.payments = [{id:"p1",studentId:"st1",month:m,amount:405,type:"سداد",at:today()}];
-  t1.notes = [{id:"n1",studentId:"st1",from:"أبو سارة",text:"يرجى الانتباه عند النزول قرب البوابة.",read:false,at:today()}];
-  const t2 = demoTenant("t2","مؤسسة الأجيال التعليمية","مؤسسة","plan_basic","تجريبي","2027-01-15");
+function platformDefaults(){
   return {
     plans:[
       {id:"plan_basic",name:"الأساسية",price:199,period:"سنة دراسية",maxBuses:3,maxStudents:90,maxDrivers:3},
       {id:"plan_pro",name:"الاحترافية",price:499,period:"سنة دراسية",maxBuses:15,maxStudents:600,maxDrivers:15},
       {id:"plan_individual",name:"الأفراد",price:79,period:"سنة دراسية",maxBuses:1,maxStudents:30,maxDrivers:1}
     ],
-    tenants:[t1,t2],
-    ads:[{id:"ad1",advertiser:"مكتبة المعرفة",text:"خصم العودة للمدارس حتى 30٪",imageUrl:"",linkUrl:"https://example.com",startsAt:today(),endsAt:"2027-12-31",price:500,paid:true,active:true}],
-    subscriptions:[
-      {id:"sub1",tenantId:"t1",planId:"plan_pro",amount:499,status:"مدفوع",startsAt:today(),endsAt:"2027-06-30"},
-      {id:"sub2",tenantId:"t2",planId:"plan_basic",amount:0,status:"تجريبي",startsAt:today(),endsAt:"2027-01-15"}
-    ],
     settings:{ schoolYearStart:"2026-08-23", schoolYearEnd:"2027-06-30", extraAdFee:100,
       currentAcademicYearId:"year_2026_2027",
-      academicYears:[{id:"year_2026_2027",name:"2026/2027",startsAt:"2026-08-23",endsAt:"2027-06-30",status:"current"}] },
-    parentProfiles:[],
-    schoolRegistry:[], // مدارس يضيفها المشتركون إلى السجل المشترك مرة واحدة
-    schoolRegistryOverrides:{}, // أرشفة/دمج مدارس السجل المشترك دون حذفها
-    lastBackupAt:null
+      academicYears:[{id:"year_2026_2027",name:"2026/2027",startsAt:"2026-08-23",endsAt:"2027-06-30",status:"current"}] }
   };
 }
 function emptyState(){
-  const seed=seedState();
-  return {plans:[],tenants:[],ads:[],subscriptions:[],settings:seed.settings,
+  return {plans:[],tenants:[],ads:[],subscriptions:[],settings:platformDefaults().settings,
     parentProfiles:[],schoolRegistry:[],schoolRegistryOverrides:{},lastBackupAt:null};
 }
-let state;
-if(firebaseReady){ state=emptyState(); } // البيانات الحقيقية تأتي من Firestore، لا من هذا الجهاز
-else { try { state = JSON.parse(localStorage.getItem(LS_KEY)) || seedState(); }
-  catch(e){ state = seedState(); } }
+let state = emptyState(); // البيانات الحقيقية تأتي من Firestore، لا من هذا الجهاز
 
 /* ---------- ملف ولي الأمر وعناوينه ---------- */
 // العنوان الوطني المختصر (سبل SPL): 4 حروف لاتينية ثم 4 أرقام، مثال RRRD2929.
@@ -586,7 +549,7 @@ function schoolRegistryOwnerPanel(){
 }
 
 function normalizeState(){
-  if(!state || typeof state!=="object") state=seedState();
+  if(!state || typeof state!=="object") state=emptyState();
   state.settings = Object.assign({schoolYearStart:"2026-08-23",schoolYearEnd:"2027-06-30",extraAdFee:100}, state.settings||{});
   state.plans=state.plans||[]; state.tenants=state.tenants||[]; state.ads=state.ads||[]; state.subscriptions=state.subscriptions||[];
   state.schoolRegistry=Array.isArray(state.schoolRegistry)?state.schoolRegistry:[];
@@ -649,10 +612,6 @@ normalizeState();
 let selectedAcademicYearId = state.settings.currentAcademicYearId;
 let role = "visitor";
 let currentUser = null;
-let demoSession = false; // جلسة حساب تجريبي: بياناتها منفصلة تماماً عن البيانات الحقيقية
-let realStateBackup = null;
-const LS_DEMO_KEY = "smartBusDemoStateV1"; // {name,email,role,tenantId} — الصفة من الحساب والاشتراك لا من اختيار الداخل
-const demoMode = !firebaseReady;
 function schoolYear(){ return state.settings; }
 function daysLeft(dateStr){ return Math.ceil((new Date(dateStr+"T00:00:00")-new Date(today()+"T00:00:00"))/864e5); }
 function expiryAlert(t){
@@ -682,20 +641,10 @@ function editGuard(t){
   return true;
 }
 function stateSizeBytes(){ try{ return new Blob([JSON.stringify(state)]).size; }catch(e){ return JSON.stringify(state).length*2; } }
-let lastSaveErrorAt=0;
 function save(){
-  if(!demoSession && typeof cloudSession!=="undefined" && cloudSession){ scheduleCloudSync(); return true; }
-  if(!demoSession && firebaseReady) return true; // زائر: لا بيانات محلية حقيقية على الجهاز
-  const text=JSON.stringify(state);
-  try{ localStorage.setItem(demoSession?LS_DEMO_KEY:LS_KEY, text); return true; }
-  catch(e){
-    const now=Date.now();
-    if(now-lastSaveErrorAt>60000){ lastSaveErrorAt=now;
-      const mb=(new Blob([text]).size/1048576).toFixed(2);
-      alert("تعذر الحفظ محلياً: مساحة تخزين المتصفح ممتلئة (حجم بيانات المنصة الآن نحو "+mb+" ميغابايت). خذ نسخة احتياطية مشفرة فوراً من قسم النسخ الاحتياطي، ثم قلّل الصور المرفوعة أو أرشف السنوات القديمة قبل متابعة التعديل، حتى لا تضيع تغييراتك عند إغلاق الصفحة.");
-    }
-    return false;
-  }
+  // الحفظ الحقيقي مزامنة فروق إلى Firestore؛ الزائر لا بيانات محلية له على الجهاز.
+  if(typeof cloudSession!=="undefined" && cloudSession) scheduleCloudSync();
+  return true;
 }
 
 /* ============================================================
@@ -712,7 +661,6 @@ function save(){
        notes|holidays|adsOwn|attendance|yearArchives/{docId}
    الحالة في الذاكرة نموذج عرض فقط؛ الحفظ الحقيقي مزامنة فروق
    (diff) إلى مستندات منفصلة، والمحذوف من العرض يُؤرشف ولا يُحذف.
-   الوضع التجريبي محلي منفصل تماماً ولا يمس السحابة.
    ============================================================ */
 /*__CLOUD_ADAPTERS_START__*/
 const TENANT_SUBCOLLECTIONS=["schools","buses","drivers","students","payments","notes","holidays","adsOwn","yearArchives"];
@@ -906,7 +854,7 @@ async function fetchTenantDocs(tenantId,subcollections){
 }
 /* زرع أولي آمن عند أول دخول مالك: خطط وإعدادات وسنوات إن فرغت، دون مساس بأي بيانات قائمة */
 async function seedPlatformIfEmpty(user,profile){
-  const seed=seedState();
+  const seed=platformDefaults();
   const [settingsSnap,plansSnap,yearsSnap]=await Promise.all([
     db.collection("platform").doc("settings").get(),
     db.collection("plans").limit(1).get(),
@@ -1024,12 +972,12 @@ function adoptCloudDocs(docs,ctx){
 }
 /* مزامنة الفروق إلى Firestore بدفعات، دون حذف إطلاقاً */
 function scheduleCloudSync(){
-  if(!cloudSession||demoSession) return;
+  if(!cloudSession) return;
   clearTimeout(cloudSyncTimer);
   cloudSyncTimer=setTimeout(()=>{ flushCloudSync(); },600);
 }
 async function flushCloudSync(){
-  if(!cloudSession||demoSession||!db) return true;
+  if(!cloudSession||!db) return true;
   if(cloudSyncing){ cloudSyncQueued=true; return true; }
   cloudSyncing=true;
   try{
@@ -1074,7 +1022,7 @@ async function flushCloudSync(){
 }
 /* بث GPS: تحديث موقع الباص فقط، كل 30 ثانية أثناء التحرك (يُفرض في startTracking) */
 async function cloudUpdateBusLive(tenantId,bus){
-  if(!cloudSession||demoSession||!db) return;
+  if(!cloudSession||!db) return;
   const path="tenants/"+tenantId+"/buses/"+bus.id;
   try{
     await cloudDocRef(path).update({liveLat:bus.liveLat,liveLng:bus.liveLng,liveAt:bus.liveAt});
@@ -1098,7 +1046,7 @@ function startParentListeners(ctx){
   [...new Set(kids.map(k=>k.tenantId+"/"+k.busId))].forEach(key=>{
     const [tid,busId]=key.split("/");
     cloudListeners.push(db.collection("tenants").doc(tid).collection("buses").doc(busId)
-      .onSnapshot(snap=>{ if(!snap.exists||demoSession) return;
+      .onSnapshot(snap=>{ if(!snap.exists) return;
         const t=state.tenants.find(x=>x.id===tid), bus=t&&(t.buses||[]).find(b=>b.id===busId);
         if(!bus) return;
         const d=snap.data();
@@ -1111,7 +1059,7 @@ function startParentListeners(ctx){
   });
   (ctx.kidTenantIds||[]).forEach(tid=>{
     cloudListeners.push(db.collection("tenants").doc(tid).collection("attendance").doc(today())
-      .onSnapshot(snap=>{ if(!snap.exists||demoSession) return;
+      .onSnapshot(snap=>{ if(!snap.exists) return;
         const t=state.tenants.find(x=>x.id===tid); if(!t) return;
         t.attendance[today()]=(snap.data()||{}).marks||{};
         const path="tenants/"+tid+"/attendance/"+today();
@@ -1121,13 +1069,13 @@ function startParentListeners(ctx){
   });
 }
 async function loadVisitorCloud(){
-  if(!db||demoSession||cloudSession) return;
+  if(!db||cloudSession) return;
   try{
     const docs=await loadCloudScope({role:"visitor"});
-    if(cloudSession||demoSession) return;
+    if(cloudSession) return;
     adoptCloudDocs(docs,{role:"visitor"});
     render();
-  }catch(e){ /* تبقى الصفحة التسويقية بالبيانات الافتراضية للإعدادات */ }
+  }catch(e){ /* تبقى الصفحة التسويقية بإعدادات المنصة الأولية حتى يعود الاتصال */ }
 }
 
 function setTheme(name){
@@ -1621,10 +1569,8 @@ function viewVisitor(){
         <p class="text-slate-300 mt-4 text-lg">منصة اشتراكات لإدارة النقل المدرسي للشركات والمؤسسات والأفراد: مدارس وباصات وسائقون وطلاب ومسارات ومالية، وبوابة أهل ترى كل خطوة.</p>
         <p class="font-black mt-3" style="color:var(--warn-ink)">الخطة سنوية دراسية: من ${esc(schoolYear().schoolYearStart)} إلى ${esc(schoolYear().schoolYearEnd)}</p>
         <div class="flex flex-wrap gap-3 mt-6">
-          ${demoMode?`<button class="btn" onclick="switchRole('parent')">جرّب بوابة الأهل</button>
-          <button class="btn2" onclick="switchRole('tenant')">جرّب لوحة المشترك</button>`
-          :`<button class="btn" onclick="showLogin()">تسجيل الدخول</button>
-          <a class="btn2" href="#plans">اطلب الاشتراك</a>`}
+          <button class="btn" onclick="showLogin()">تسجيل الدخول</button>
+          <a class="btn2" href="#plans">اطلب الاشتراك</a>
         </div>
       </div>
       <div class="card !p-6">
@@ -1693,7 +1639,7 @@ function viewVisitor(){
     <p class="mt-2 opacity-90">اشترك كشركة نقل أو مؤسسة تعليمية أو فرد، وابدأ سنتك الدراسية منظمة وآمنة.</p>
     <div class="flex flex-wrap justify-center gap-3 mt-5">
       <a class="btn" style="background:var(--amber);color:var(--accent-ink)" href="#plans">اختر خطتك واشترك</a>
-      ${demoMode?`<button class="btn2" onclick="switchRole('parent')">شاهد تجربة الأهل</button>`:`<button class="btn2" onclick="showLogin()">دخول المشتركين</button>`}
+      <button class="btn2" onclick="showLogin()">دخول المشتركين</button>
     </div>
   </section>`;
 }
@@ -1705,47 +1651,35 @@ function requestSubscribe(planId){
       <div><label class="lbl">النوع</label><select class="inp" name="type"><option>شركة</option><option>مؤسسة</option><option>فرد</option></select></div>
       <div><label class="lbl">البريد الإلكتروني</label><input required type="email" class="inp" name="email"></div>
       <div><label class="lbl">الجوال</label><input class="inp" name="phone"></div>
-      ${firebaseReady&&!currentUser?field("كلمة مرور حسابك","password","","password","required"):""}
+      ${!currentUser?field("كلمة مرور حسابك","password","","password","required"):""}
       <button class="btn w-full">إرسال الطلب</button>
-      <p class="text-xs text-slate-500">${firebaseReady
-        ?"يُنشأ حسابك واشتراكك التجريبي للسنة الدراسية في قاعدة البيانات، ويفعّله مالك المنصة بعد التحصيل خارج المنصة."
-        :"في الوضع التجريبي يُنشأ مشترك تجريبي فوراً؛ إنتاجياً يفعّله مالك المنصة بعد التحصيل."}</p>
+      <p class="text-xs text-slate-500">يُنشأ حسابك واشتراكك التجريبي للسنة الدراسية في قاعدة البيانات، ويفعّله مالك المنصة بعد التحصيل خارج المنصة.</p>
     </form>`);
 }
 async function submitSubscribe(e,planId){
   e.preventDefault(); if(!platformEditGuard()) return;
   const f=new FormData(e.target);
-  if(firebaseReady&&!demoSession){
-    if(currentUser){ alert("أنت مسجل الدخول أصلاً؛ لطلب اشتراك إضافي تواصل مع مالك المنصة."); return; }
-    const email=String(f.get("email")||"").trim().toLowerCase();
-    try{
-      const cred=await auth.createUserWithEmailAndPassword(email,f.get("password"));
-      const t=demoTenant(uid("t"),f.get("name"),f.get("type"),planId,"تجريبي",schoolYear().schoolYearEnd);
-      t.startsAt=schoolYear().schoolYearStart; t.contactEmail=email; t.contactPhone=f.get("phone");
-      const core=Object.assign({},t);
-      TENANT_SUBCOLLECTIONS.forEach(k=>delete core[k]); delete core.attendance;
-      const sub={id:uid("sub"),tenantId:t.id,planId,amount:0,status:"تجريبي",startsAt:t.startsAt,endsAt:t.endsAt};
-      await db.collection("tenants").doc(t.id).set(core); // أولاً حتى تراه قواعد الاشتراك والملف
-      const batch=db.batch();
-      batch.set(db.collection("subscriptions").doc(sub.id),sub);
-      batch.set(db.collection("users").doc(cred.user.uid),
-        {email,name:t.name,role:"tenantAdmin",tenantId:t.id,studentIds:[]});
-      await batch.commit();
-      closeModal(); await applyUser(cred.user);
-      alert("أُنشئ حسابك واشتراكك التجريبي للسنة الدراسية حتى "+t.endsAt+" في قاعدة البيانات. يفعّله مالك المنصة بعد التحصيل، وصفتك محددة من حسابك واشتراكك.");
-    }catch(err){
-      alert("تعذر إنشاء الحساب والاشتراك: قد يكون البريد مسجلاً أصلاً أو كلمة المرور قصيرة؛ جرّب الدخول بحسابك أو تواصل مع مالك المنصة.");
-    }
-    return;
+  if(!firebaseReady||!auth||!db){ alert("الخدمة غير متصلة بقاعدة البيانات حالياً؛ حاول لاحقاً أو تواصل مع مالك المنصة."); return; }
+  if(currentUser){ alert("أنت مسجل الدخول أصلاً؛ لطلب اشتراك إضافي تواصل مع مالك المنصة."); return; }
+  const email=String(f.get("email")||"").trim().toLowerCase();
+  try{
+    const cred=await auth.createUserWithEmailAndPassword(email,f.get("password"));
+    const t=newTenant(uid("t"),f.get("name"),f.get("type"),planId,"تجريبي",schoolYear().schoolYearEnd);
+    t.startsAt=schoolYear().schoolYearStart; t.contactEmail=email; t.contactPhone=f.get("phone");
+    const core=Object.assign({},t);
+    TENANT_SUBCOLLECTIONS.forEach(k=>delete core[k]); delete core.attendance;
+    const sub={id:uid("sub"),tenantId:t.id,planId,amount:0,status:"تجريبي",startsAt:t.startsAt,endsAt:t.endsAt};
+    await db.collection("tenants").doc(t.id).set(core); // أولاً حتى تراه قواعد الاشتراك والملف
+    const batch=db.batch();
+    batch.set(db.collection("subscriptions").doc(sub.id),sub);
+    batch.set(db.collection("users").doc(cred.user.uid),
+      {email,name:t.name,role:"tenantAdmin",tenantId:t.id,studentIds:[]});
+    await batch.commit();
+    closeModal(); await applyUser(cred.user);
+    alert("أُنشئ حسابك واشتراكك التجريبي للسنة الدراسية حتى "+t.endsAt+" في قاعدة البيانات. يفعّله مالك المنصة بعد التحصيل، وصفتك محددة من حسابك واشتراكك.");
+  }catch(err){
+    alert("تعذر إنشاء الحساب والاشتراك: قد يكون البريد مسجلاً أصلاً أو كلمة المرور قصيرة؛ جرّب الدخول بحسابك أو تواصل مع مالك المنصة.");
   }
-  const t=demoTenant(uid("t"),f.get("name"),f.get("type"),planId,"تجريبي",schoolYear().schoolYearEnd);
-  t.startsAt=schoolYear().schoolYearStart;
-  t.contactEmail=f.get("email"); t.contactPhone=f.get("phone");
-  state.tenants.push(t);
-  state.subscriptions.push({id:uid("sub"),tenantId:t.id,planId,amount:0,status:"تجريبي",startsAt:t.startsAt,endsAt:t.endsAt});
-  currentTenantId=t.id; save(); closeModal();
-  if(demoMode) switchRole("tenant");
-  alert("أُنشئ طلب اشتراكك للسنة الدراسية حتى "+t.endsAt+". يفعّله مالك المنصة بعد التحصيل، ثم تدخل بحسابك فتتحدد صفتك من اشتراكك.");
 }
 
 /* ---------- لوحة مالك المنصة ---------- */
@@ -1828,11 +1762,7 @@ function viewOwner(){
   ${schoolRegistryOwnerPanel()}
   ${ownerArchivedPanel()}
   ${backupPanel("all")} 
-  <div class="card" style="border-color:var(--warn-line)">
-    <h3 class="font-black text-white mb-2">🧹 تصفير البيانات</h3>
-    <p class="text-xs text-slate-400 mb-3">يصفّر بيانات المنصة المحلية/التجريبية على هذا الجهاز ويعيد البيانات الافتراضية، بعد نسخة احتياطية إجبارية وتأكيد مزدوج. لا يمس حسابك الحقيقي في Firebase ولا بياناته.</p>
-    <button class="btnDanger" onclick="resetDataStep1()">تصفير البيانات</button>
-  </div>`;
+  `;
 }
 function openTenant(id){ currentTenantId=id; role="tenant"; render(); }
 function saveSettings(e){ e.preventDefault(); if(!platformEditGuard()) return; const f=new FormData(e.target);
@@ -2322,7 +2252,7 @@ function startTracking(busId){
     const now=Date.now();
     const moved=lastLat===null||Math.abs(pos.coords.latitude-lastLat)>0.0002||Math.abs(pos.coords.longitude-lastLng)>0.0002;
     if(bus && moved && now-lastSent>=30000){ lastSent=now; lastLat=pos.coords.latitude; lastLng=pos.coords.longitude;
-      bus.liveLat=pos.coords.latitude; bus.liveLng=pos.coords.longitude; bus.liveAt=new Date().toLocaleTimeString("ar-SA"); if(cloudSession&&!demoSession) cloudUpdateBusLive(t.id,bus); else save(); }
+      bus.liveLat=pos.coords.latitude; bus.liveLng=pos.coords.longitude; bus.liveAt=new Date().toLocaleTimeString("ar-SA"); if(cloudSession) cloudUpdateBusLive(t.id,bus); }
     status.textContent="يُبث موقع الباص كل 30 ثانية أثناء التحرك حفاظاً على الحصة المجانية… أبقِ الصفحة مفتوحة أثناء الرحلة.";
     if(!updateBusMarker(pos.coords.latitude,pos.coords.longitude)) drawMap(t,busId);
   },()=>{ status.textContent="تعذر الحصول على الموقع؛ اسمح للمتصفح بالوصول إليه."; },
@@ -2340,11 +2270,12 @@ function toggleBoarding(studentId){
 
 /* ---------- بوابة ولي الأمر ---------- */
 function currentParentProfile(t){
-  if(cloudSession&&currentUser&&currentUser.uid){
-    const own=(state.parentProfiles||[]).find(x=>x.uid===currentUser.uid&&isActive(x));
-    if(own) return own;
+  // ملف ولي الأمر يُربط بحسابه الحقيقي فقط: uid أو parentProfileId أو بريد الحساب.
+  const profiles=(state.parentProfiles||[]).filter(x=>isActive(x));
+  if(currentUser && currentUser.uid){
+    const byUid=profiles.find(x=>x.uid===currentUser.uid||x.id===currentUser.uid);
+    if(byUid) return byUid;
   }
-  const profiles=(state.parentProfiles||[]).filter(x=>x.tenantId===t.id && isActive(x));
   if(currentUser && currentUser.parentProfileId){
     const byId=profiles.find(x=>x.id===currentUser.parentProfileId);
     if(byId) return byId;
@@ -2353,13 +2284,7 @@ function currentParentProfile(t){
     const byEmail=profiles.find(x=>x.email && x.email.toLowerCase()===currentUser.email.toLowerCase());
     if(byEmail) return byEmail;
   }
-  const phone=localStorage.getItem("smartBusParentPhone")||"0551112233";
-  const byPhone=profiles.find(x=>x.phone===phone); if(byPhone) return byPhone;
-  // ملف ولي الأمر واحد عبر الشركات: يُستخدم لاختيار الشركة والمدرسة القريبة قبل الاشتراك بأي شركة
-  const all=(state.parentProfiles||[]).filter(x=>isActive(x));
-  if(currentUser && currentUser.parentProfileId){ const byId=all.find(x=>x.id===currentUser.parentProfileId); if(byId) return byId; }
-  if(currentUser && currentUser.email){ const byEmail=all.find(x=>x.email && x.email.toLowerCase()===currentUser.email.toLowerCase()); if(byEmail) return byEmail; }
-  return all.find(x=>x.phone===phone) || null;
+  return null;
 }
 function parentKids(t,profile){
   const match=s=>profile && (s.parentProfileId===profile.id ||
@@ -2377,9 +2302,9 @@ function addressSummary(a){
   return parts.join(" · ");
 }
 function viewParent(){
-  const t=tenant(); if(!t) return '<div class="card">لا بيانات بعد.</div>';
+  // قاعدة جديدة بلا شركات بعد: ولي الأمر يكمل ملفه وعنوانه، وتظهر المدارس والشركات عند إضافتها.
+  const t=tenant()||newTenant("","","","","","");
   const profile=currentParentProfile(t);
-  const phone=profile?profile.phone:(localStorage.getItem("smartBusParentPhone")||"0551112233");
   const {kids,pendingKids,awaitingKids}=parentKids(t,profile);
   const m=today().slice(0,7), day=today(), att=t.attendance[day]||{};
   const def=profile?defaultAddress(profile):null;
@@ -2401,12 +2326,6 @@ function viewParent(){
     <h3 class="font-black text-white mb-2">إنشاء ملف ولي الأمر (مرة واحدة)</h3>
     <p class="text-xs text-slate-400 mb-3">أدخل بياناتك وعنوانك مرة واحدة عند إنشاء حسابك، وبعدها تُستخدم تلقائياً عند تسجيل كل ابن دون إعادة إدخال.</p>
     <button class="btn" onclick="editParentProfile()">إنشاء بياناتي وعنواني</button>
-  </div>`;
-  const switcher = currentUser ? "" : `<div class="card">
-    <label class="lbl">رقم جوالك المسجل (تجريبياً: 0551112233)</label>
-    <div class="flex gap-2"><input id="parentPhone" class="inp" dir="ltr" value="${esc(phone)}">
-    <button class="btn" onclick="localStorage.setItem('smartBusParentPhone',document.getElementById('parentPhone').value.trim());render()">عرض أبنائي</button></div>
-    <p class="text-xs text-slate-500 mt-2">إنتاجياً يدخل ولي الأمر بحساب بريد وكلمة مرور ويرى أبناءه فقط بقواعد Firestore، وتُؤخذ بياناته من حسابه.</p>
   </div>`;
   const nearby=profile?nearbyReferenceSchools(profile,parentRadiusKm):{origin:null,list:[]};
   const selectedRef=referenceSchoolById(parentSelectedRefId);
@@ -2472,7 +2391,6 @@ function viewParent(){
   </div>` : "";
   return `<h2 class="text-2xl font-black text-white">بوابة ولي الأمر</h2>
   ${tenantBanner(t)}
-  ${switcher}
   ${profileCard}
   ${registerCard}
   ${pendingKids.map(s=>`<div class="card border-amber-600/60"><div class="flex items-center gap-3">${personAvatar(s.name,s.photoUrl,"w-12 h-12")}
@@ -2548,7 +2466,6 @@ function requestStudentRegistration(e){
     earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false};
   t.students.push(student);
   currentTenantId=t.id;
-  if(profile.phone) localStorage.setItem("smartBusParentPhone",profile.phone);
   save(); render();
   alert("أُرسل طلب تسجيل "+student.name+" إلى "+t.name+" ببياناتك وعنوانك المحفوظين، وهو معلق حتى اعتماد المشترك."
     +(hasCoords(address)?"":" تنبيه: عنوانك بلا إحداثيات بعد؛ حدّده من الخريطة في «تعديل بياناتي وعناويني» ليظهر في المسار."));
@@ -2717,7 +2634,7 @@ function ensureParentProfile(t){
   if(profile) return profile;
   profile={id:(cloudSession&&currentUser&&currentUser.uid)?currentUser.uid:uid("pp"),
     uid:(cloudSession&&currentUser&&currentUser.uid)||"",tenantId:t.id,
-    name:(currentUser&&currentUser.name)||"",phone:localStorage.getItem("smartBusParentPhone")||"",
+    name:(currentUser&&currentUser.name)||"",phone:"",
     email:(currentUser&&currentUser.email)||"",addresses:[]};
   state.parentProfiles=state.parentProfiles||[];
   state.parentProfiles.push(profile);
@@ -2725,7 +2642,7 @@ function ensureParentProfile(t){
   return profile;
 }
 function editParentProfile(){
-  const t=tenant(); if(!t) return;
+  const t=tenant()||newTenant("","","","","","");
   const profile=ensureParentProfile(t);
   const act=activeAddresses(profile), arch=archivedOnly(profile.addresses);
   openModal("بياناتي وعناويني",`<div class="space-y-4">
@@ -2770,7 +2687,6 @@ function saveParentProfile(e){
   profile.phone=String(f.get("phone")||"").trim();
   profile.email=String(f.get("email")||"").trim();
   if(currentUser){ currentUser.parentProfileId=profile.id; if(profile.name) currentUser.name=profile.name; }
-  if(profile.phone) localStorage.setItem("smartBusParentPhone",profile.phone);
   // تحديث بيانات ولي الأمر لدى أبنائه المسجلين دون إعادة إدخال
   state.tenants.forEach(tt=>(tt.students||[]).forEach(st=>{ if(st.parentProfileId===profile.id ||
       (profile.phone&&st.parentPhone===profile.phone)){
@@ -2980,7 +2896,7 @@ const field=(label,name,value,type,extra)=>{
       onclick="const i=this.parentElement.querySelector('input'); i.type=i.type==='password'?'text':'password'; this.textContent=i.type==='password'?'👁':'🙈';">👁</button></div></div>`;
 };
 function editTenant(id){
-  const t=state.tenants.find(x=>x.id===id)||{name:"",type:"شركة",planId:state.plans[0].id,status:"تجريبي",startsAt:schoolYear().schoolYearStart,endsAt:schoolYear().schoolYearEnd,contactEmail:"",contactPhone:""};
+  const t=state.tenants.find(x=>x.id===id)||{name:"",type:"شركة",planId:(state.plans[0]||{}).id||"",status:"تجريبي",startsAt:schoolYear().schoolYearStart,endsAt:schoolYear().schoolYearEnd,contactEmail:"",contactPhone:""};
   openModal(id?"تعديل مشترك":"مشترك جديد",`<form onsubmit="saveTenant(event,'${id||""}')" class="space-y-3">
     ${field("الاسم","name",t.name,"text","required")}
     <div><label class="lbl">النوع</label><select class="inp" name="type">${["شركة","مؤسسة","فرد"].map(x=>`<option ${x===t.type?"selected":""}>${x}</option>`).join("")}</select></div>
@@ -2996,7 +2912,7 @@ function saveTenant(e,id){ e.preventDefault(); if(!platformEditGuard()) return; 
   const data={name:f.get("name"),type:f.get("type"),planId:f.get("planId"),status:f.get("status"),
     startsAt:f.get("startsAt"),endsAt:f.get("endsAt"),contactEmail:f.get("contactEmail"),contactPhone:f.get("contactPhone")};
   if(id) Object.assign(state.tenants.find(t=>t.id===id),data);
-  else { const t=Object.assign(demoTenant(uid("t"),"","","",""),data); state.tenants.push(t); currentTenantId=t.id; }
+  else { const t=Object.assign(newTenant(uid("t"),"","","",""),data); state.tenants.push(t); currentTenantId=t.id; }
   save(); closeModal(); render(); }
 function editPlan(id){
   const p=state.plans.find(x=>x.id===id)||{name:"",price:0,period:"سنة دراسية",maxBuses:1,maxStudents:30,maxDrivers:1};
@@ -3224,93 +3140,27 @@ function saveHoliday(e){ e.preventDefault(); const f=new FormData(e.target), t=t
   save(); closeModal(); render(); }
 
 /* ---------- الدخول والعرض ---------- */
-const DEMO_USERS = {
-  owner:{label:"👑 مالك المنصة",name:"مالك المنصة (تجريبي)",email:"demo-owner@example.com",role:"owner",tenantId:""},
-  institution:{label:"🏫 مدير مؤسسة",name:"مدير مؤسسة الأجيال (تجريبي)",email:"demo-institution@example.com",role:"tenant",tenantId:"demo_inst"},
-  individual:{label:"🧑 فرد",name:"مشترك فرد (تجريبي)",email:"demo-individual@example.com",role:"tenant",tenantId:"demo_ind"},
-  driver:{label:"🧑‍✈️ سائق",name:"محمد السائق (تجريبي)",email:"demo-driver@example.com",role:"driver",tenantId:"t1"},
-  parent:{label:"👨‍👩‍👧 ولي أمر",name:"أبو سارة (تجريبي)",email:"demo-parent@example.com",role:"parent",tenantId:"t1"}
-};
-function seedDemoState(){
-  const st = seedState();
-  const inst = st.tenants.find(t=>t.id==="t2");
-  inst.id="demo_inst"; inst.name="مؤسسة الأجيال التعليمية (تجريبي)"; inst.type="مؤسسة";
-  inst.contactEmail=DEMO_USERS.institution.email;
-  inst.schools=[{id:"ds1",name:"مدرسة الأجيال الأهلية",lat:24.73,lng:46.69,monthlyFee:400}];
-  inst.buses=[{id:"db1",plate:"د هـ و 5678",capacity:25,depotLat:24.72,depotLng:46.68,schoolId:"ds1",driverId:"dd1",liveLat:null,liveLng:null,liveAt:null}];
-  inst.drivers=[{id:"dd1",name:"سالم السائق",phone:"0550000002",email:"demo-driver2@example.com",busId:"db1",photoUrl:"",status:"نشط"}];
-  inst.students=[{id:"dst1",name:"ليان الحربي",schoolId:"ds1",busId:"db1",parentName:"أم ليان",parentPhone:"0554445566",parentEmail:"",grade:"الثالث الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.725,homeLng:46.685,earlyBird:false,fullTermPaid:false,permanentDiscountPct:0,exempt:false}];
-  // شركات تجريبية أضافت مدارسها إلى السجل المشترك لعرض اختيار ولي الأمر الشركة وسعرها الشهري؛
-  // السجل الحقيقي يبدأ فارغاً وينمو فقط بإضافات الشركات والمؤسسات والأفراد.
-  const demoRegistry=[
-    {id:"reg_demo_tariq",refId:"reg_demo_tariq",name:"ثانوية طارق بن زياد",city:"الأحساء",gender:"بنين",stage:"ثانوي",
-     district:"",lat:25.390,lng:49.590,coordAccuracy:"actual",status:"approved",addedByName:"شركة النقل المدرسي الحديث (تجريبي)"},
-    {id:"reg_demo_asma",refId:"reg_demo_asma",name:"ثانوية أسماء بنت أبي بكر",city:"الأحساء",gender:"بنات",stage:"ثانوي",
-     district:"",lat:25.380,lng:49.580,coordAccuracy:"actual",status:"approved",addedByName:"مؤسسة الأجيال التعليمية (تجريبي)"}];
-  st.schoolRegistry=demoRegistry;
-  const regSchool=(refId,fee)=>{ const r=demoRegistry.find(x=>x.refId===refId);
-    return {id:uid("s"),refId:r.refId,name:r.name,city:r.city,gender:r.gender,stage:r.stage,
-      lat:r.lat,lng:r.lng,coordAccuracy:"actual",monthlyFee:fee}; };
-  const t1demo=st.tenants.find(t=>t.id==="t1");
-  t1demo.schools.push(regSchool("reg_demo_tariq",350),regSchool("reg_demo_asma",320));
-  inst.schools.push(regSchool("reg_demo_asma",280));
-  const ind = demoTenant("demo_ind","نقل أبو فهد الفردي (تجريبي)","فرد","plan_individual","نشط","2027-06-30");
-  ind.contactEmail=DEMO_USERS.individual.email; ind.startsAt="2026-08-23";
-  ind.schools=[{id:"is1",name:"مدرسة الحي الابتدائية",lat:24.70,lng:46.67,monthlyFee:300},regSchool("reg_demo_tariq",300)];
-  ind.buses=[{id:"ib1",plate:"ز ح ط 9012",capacity:12,depotLat:24.695,depotLng:46.665,schoolId:"is1",driverId:"id1",liveLat:null,liveLng:null,liveAt:null}];
-  ind.drivers=[{id:"id1",name:"أبو فهد",phone:"0550000003",email:"demo-individual-driver@example.com",busId:"ib1",photoUrl:"",status:"نشط"}];
-  ind.students=[{id:"ist1",name:"فهد العنزي",schoolId:"is1",busId:"ib1",parentName:"أبو فهد",parentPhone:"0555556677",parentEmail:"",grade:"الأول الابتدائي",photoUrl:"",status:"approved",source:"tenant",homeLat:24.702,homeLng:46.672,earlyBird:true,fullTermPaid:false,permanentDiscountPct:0,exempt:false}];
-  st.tenants.push(ind);
-  st.subscriptions.push({id:"sub_demo_ind",tenantId:"demo_ind",planId:"plan_individual",amount:79,status:"مدفوع",startsAt:today(),endsAt:"2027-06-30"});
-  return st;
-}
-function demoLogin(kind){
-  const u=DEMO_USERS[kind]; if(!u || currentUser) return;
-  realStateBackup = state;
-  let demoState=null;
-  try{ demoState=JSON.parse(localStorage.getItem(LS_DEMO_KEY)); }catch(e){}
-  state = demoState && demoState.tenants ? demoState : seedDemoState();
-  normalizeState();
-  demoSession=true;
-  currentUser={name:u.name,email:u.email,role:u.role,tenantId:u.tenantId,demo:true};
-  if(u.role==="parent"){
-    const prof=(state.parentProfiles||[]).find(x=>x.tenantId===u.tenantId && x.email && x.email.toLowerCase()===u.email.toLowerCase())
-      || (state.parentProfiles||[]).find(x=>x.tenantId===u.tenantId);
-    if(prof){ currentUser.parentProfileId=prof.id; currentUser.name=prof.name||u.name;
-      if(prof.phone) localStorage.setItem("smartBusParentPhone",prof.phone); }
-  }
-  role=u.role;
-  currentTenantId=u.tenantId || (activeOnly(state.tenants)[0]||{}).id || null;
-  selectedAcademicYearId=state.settings.currentAcademicYearId;
-  tenantTab="dashboard";
-  save(); closeModal(); render();
-}
-function demoUsersPanel(){
-  return `<div class="border-t pt-3 mt-1" style="border-color:var(--line)">
-    <p class="font-black text-sm mb-1">🧪 مستخدمون افتراضيون للتجربة</p>
-    <p class="text-xs text-slate-400 mb-3">دخول سريع ببيانات افتراضية للتجربة فقط، في مساحة منفصلة لا تؤثر في الحسابات أو البيانات الحقيقية.</p>
-    <div class="grid grid-cols-2 gap-2">
-      ${Object.keys(DEMO_USERS).map(k=>`<button type="button" class="btn2 !py-2 text-sm" onclick="demoLogin('${k}')">${DEMO_USERS[k].label}<span class="block text-[11px] font-normal text-slate-400" dir="ltr">${DEMO_USERS[k].email}</span></button>`).join("")}
-    </div></div>`;
-}
 function showLogin(){
-  const realPart = firebaseReady
-    ? `<form onsubmit="doLogin(event)" class="space-y-3">
-        ${field("البريد الإلكتروني","email","","email","required")}
-        ${field("كلمة المرور","password","","password","required")}
-        <button class="btn w-full">دخول</button>
-        <button type="button" class="btn2 w-full" onclick="doReset()">نسيت كلمة المرور</button>
-        <p id="loginMsg" class="text-sm text-rose-400"></p></form>
-       <form onsubmit="doParentSignup(event)" class="space-y-3 border-t pt-3" style="border-color:var(--line)">
-        <p class="font-black text-sm">👨‍👩‍👧 ولي أمر جديد؟ أنشئ حسابك</p>
-        <p class="text-xs text-slate-400">بياناتك وعنوانك تُحفظ في حسابك مرة واحدة، ثم تختار المدرسة القريبة والشركة التي تخدمها بسعرها الشهري.</p>
-        ${field("اسم ولي الأمر","name","","text","required")}
-        ${field("البريد الإلكتروني","email","","email","required")}
-        ${field("كلمة المرور","password","","password","required")}
-        <button class="btn2 w-full">إنشاء حساب ولي أمر</button>
-        <p id="signupMsg" class="text-sm text-rose-400"></p></form>`
-    : `<p class="text-sm text-slate-300">النظام في <b class="text-amber-300">وضع تجريبي محلي</b> لأن إعدادات Firebase لم تُربط بعد. جرّب الواجهات بالمستخدمين الافتراضيين أدناه.</p>`;
-  openModal("تسجيل الدخول",`<div class="space-y-4">${realPart}${demoUsersPanel()}</div>`);
+  if(!firebaseReady||!auth||!db){
+    openModal("تسجيل الدخول",`<p class="text-sm text-slate-300">الخدمة غير متصلة بقاعدة البيانات حالياً؛ حاول لاحقاً أو تواصل مع مالك المنصة.</p>`);
+    return;
+  }
+  openModal("تسجيل الدخول",`<div class="space-y-4">
+    <form onsubmit="doLogin(event)" class="space-y-3">
+      ${field("البريد الإلكتروني","email","","email","required")}
+      ${field("كلمة المرور","password","","password","required")}
+      <button class="btn w-full">دخول</button>
+      <button type="button" class="btn2 w-full" onclick="doReset()">نسيت كلمة المرور</button>
+      <p id="loginMsg" class="text-sm text-rose-400"></p></form>
+    <form onsubmit="doParentSignup(event)" class="space-y-3 border-t pt-3" style="border-color:var(--line)">
+      <p class="font-black text-sm">👨‍👩‍👧 ولي أمر جديد؟ أنشئ حسابك</p>
+      <p class="text-xs text-slate-400">بياناتك وعنوانك تُحفظ في حسابك مرة واحدة، ثم تختار المدرسة القريبة والشركة التي تخدمها بسعرها الشهري.</p>
+      ${field("اسم ولي الأمر","name","","text","required")}
+      ${field("البريد الإلكتروني","email","","email","required")}
+      ${field("كلمة المرور","password","","password","required")}
+      <button class="btn2 w-full">إنشاء حساب ولي أمر</button>
+      <p id="signupMsg" class="text-sm text-rose-400"></p></form>
+  </div>`);
 }
 /* ربط أول دخول بلا ملف users: الصفة من دليل مسجل سلفاً لا من اختيار الداخل:
    بريد تواصل مشترك = مديره، بريد سائق مسجل = سائق، بريد ولي أمر طالب = ولي أمر،
@@ -3360,18 +3210,14 @@ function applyUser(user){
     cloudCtx={uid:user.uid,email,role:cloudRole,tenantId:(profile&&profile.tenantId)||"",
       driverId:(profile&&profile.driverId)||"",studentIds:(profile&&profile.studentIds)||[]};
     const docs=await loadCloudScope(cloudCtx);
-    cloudSession=true; demoSession=false;
+    cloudSession=true;
     adoptCloudDocs(docs,cloudCtx);
     role=cloudRole;
     const ownProfile=(state.parentProfiles||[]).find(x=>x.uid===user.uid||x.id===user.uid);
     currentUser={name:(profile&&profile.name)||(ownProfile&&ownProfile.name)||user.displayName||email,
       email,role:cloudRole,tenantId:cloudCtx.tenantId,uid:user.uid,
       parentProfileId:ownProfile?ownProfile.id:((profile&&profile.parentProfileId)||"")};
-    if(cloudRole==="parent"){
-      const phone=(ownProfile&&ownProfile.phone)||(profile&&profile.phone);
-      if(phone) localStorage.setItem("smartBusParentPhone",phone);
-      startParentListeners(cloudCtx);
-    }
+    if(cloudRole==="parent") startParentListeners(cloudCtx);
     tenantTab="dashboard";
     render();
   })().catch(e=>{
@@ -3409,78 +3255,26 @@ function confirmLogout(){
 }
 async function doLogout(){
   closeModal(); stopTracking();
-  if(cloudSession&&!demoSession){
+  if(cloudSession){
     await flushCloudSync();
     stopCloudListeners();
     cloudSession=false; cloudCtx=null; cloudSnapshot={};
-    if(auth) await auth.signOut();
-    currentUser=null; role="visitor";
-    state=emptyState(); normalizeState();
-    selectedAcademicYearId=state.settings.currentAcademicYearId; currentTenantId=null;
-    render(); loadVisitorCloud();
-    return;
   }
-  if(demoSession){
-    demoSession=false;
-    if(realStateBackup) state=realStateBackup;
-    realStateBackup=null;
-    normalizeState();
-    currentTenantId=(activeOnly(state.tenants)[0]||{}).id || null;
-    selectedAcademicYearId=state.settings.currentAcademicYearId;
-  } else if(auth) await auth.signOut();
-  currentUser=null; role="visitor"; render();
-}
-/* ---------- تصفير البيانات (مالك المنصة) ---------- */
-function resetDataStep1(){
-  openModal("تصفير البيانات — تأكيد أول",`<div class="space-y-4">
-    <p class="text-sm">سيُصفَّر كل ما في بيانات المنصة <b>المحلية/التجريبية على هذا الجهاز</b> (مشتركون ومدارس وطلاب ومالية وإعلانات وسنوات مؤرشفة) وتعود البيانات الافتراضية.</p>
-    <p class="text-sm">لا يمس هذا حسابك الحقيقي في Firebase. وقبل التنفيذ ستُنزَّل نسخة احتياطية إجبارية كاملة يمكنك الاستعادة منها.</p>
-    <div class="flex gap-2">
-      <button class="btn2 flex-1" onclick="closeModal()">إلغاء</button>
-      <button class="btn flex-1" onclick="resetDataStep2()">تنزيل نسخة احتياطية والمتابعة</button>
-    </div></div>`);
-}
-function resetDataStep2(){
-  backupAll(); // نسخة احتياطية إجبارية قبل التصفير
-  openModal("تصفير البيانات — تأكيد أخير",`<div class="space-y-4">
-    <p class="text-sm">نُزّلت النسخة الاحتياطية. للتأكيد النهائي اكتب كلمة <b>تصفير</b> في الحقل:</p>
-    <input id="resetConfirmText" class="inp" placeholder="تصفير" autocomplete="off">
-    <div class="flex gap-2">
-      <button class="btn2 flex-1" onclick="closeModal()">إلغاء</button>
-      <button class="btnDanger flex-1" onclick="resetDataExecute()">تنفيذ التصفير</button>
-    </div></div>`);
-}
-function resetDataExecute(){
-  if(cloudSession&&!demoSession){ alert("التصفير للبيانات التجريبية المحلية فقط، ولا يمس بيانات Firestore الحقيقية إطلاقاً. للأرشفة استخدم أزرار الأرشفة، وللنسخة الاحتياطية قسم النسخ."); closeModal(); return; }
-  if(!platformEditGuard()) return;
-  const v=(document.getElementById("resetConfirmText")||{}).value||"";
-  if(v.trim()!=="تصفير"){ alert("اكتب كلمة «تصفير» تماماً للتأكيد، أو ألغِ العملية."); return; }
-  stopTracking();
-  state = demoSession ? seedDemoState() : (firebaseReady ? emptyState() : seedState());
-  normalizeState();
-  state.lastBackupAt=new Date().toISOString();
-  selectedAcademicYearId=state.settings.currentAcademicYearId;
-  currentTenantId=(activeOnly(state.tenants)[0]||{}).id || null;
-  tenantTab="dashboard";
-  save(); closeModal(); render();
-  alert("صُفّرت البيانات المحلية وعادت البيانات الافتراضية. حسابك في Firebase لم يُمس، ونسختك الاحتياطية منزّلة على جهازك.");
+  if(auth) await auth.signOut();
+  currentUser=null; role="visitor";
+  state=emptyState(); normalizeState();
+  selectedAcademicYearId=state.settings.currentAcademicYearId; currentTenantId=null;
+  render(); loadVisitorCloud();
 }
 async function doReset(){
   const email=prompt("أدخل بريدك لإرسال رابط إعادة التعيين:");
   if(email) { try{ await auth.sendPasswordResetEmail(email); alert("أُرسل رابط إعادة التعيين إن كان البريد مسجلاً."); }
     catch(e){ alert("تعذر الإرسال."); } }
 }
-function switchRole(r){
-  if(currentUser || !demoMode){ alert("صفتك تُحدد من حسابك واشتراكك؛ تبديل الدور للوضع التجريبي فقط."); render(); return; }
-  role=r; render();
-}
 function render(){
   document.getElementById("year").textContent=new Date().getFullYear();
-  document.getElementById("modeBadge").textContent=demoSession?"🧪 حساب تجريبي — بيانات افتراضية":(cloudSession?"☁️ بيانات سحابية — Firestore":(firebaseReady?"متصل بـ Firebase":"وضع تجريبي محلي"));
-  const welcome=document.getElementById("welcome"), authBtn=document.getElementById("authBtn"),
-        roleSelect=document.getElementById("roleSelect");
-  roleSelect.classList.toggle("hidden", !!currentUser || !demoMode);
-  roleSelect.value=role;
+  document.getElementById("modeBadge").textContent=cloudSession?"☁️ بيانات سحابية — Firestore":"متصل بـ Firebase";
+  const welcome=document.getElementById("welcome"), authBtn=document.getElementById("authBtn");
   if(currentUser){
     welcome.textContent="مرحباً "+currentUser.name;
     welcome.classList.remove("hidden");
@@ -3494,10 +3288,10 @@ function render(){
   document.getElementById("app").innerHTML=`<div class="space-y-5">${(views[role]||viewVisitor)()}</div>`;
   if(document.getElementById("map")) setTimeout(()=>drawMap(tenant()),50);
 }
-if(auth) auth.onAuthStateChanged(user=>{ if(user && !demoSession) applyUser(user); });
+if(auth) auth.onAuthStateChanged(user=>{ if(user) applyUser(user); });
 try{ setTheme(localStorage.getItem("smartBusTheme")||"warm"); }catch(e){ setTheme("warm"); }
 render();
-if(firebaseReady) loadVisitorCloud(); else save();
+if(firebaseReady) loadVisitorCloud();
 </script>
 </body>
 </html>
