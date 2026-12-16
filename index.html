@@ -991,6 +991,12 @@ async function fetchTenantDocs(tenantId,subcollections){
 }
 /* زرع أولي آمن عند أول دخول مالك: خطط وإعدادات وسنوات إن فرغت، دون مساس بأي بيانات قائمة */
 async function seedPlatformIfEmpty(user,profile){
+  // ربط المالك أولاً وبمعزل عن زرع المنصة: إن غاب ملف users لمعرّفه الحالي
+  // أو اختلف دوره/بريده أُصلح فوراً، فلا يعلق دخوله على دفعة زرع واحدة.
+  const ownerProfile={email:OWNER_EMAIL,name:(profile&&profile.name)||"حسين يوسف الشهيب",
+    role:"owner",tenantId:"",studentIds:[]};
+  if(!profile||profile.role!=="owner"||profile.email!==OWNER_EMAIL)
+    await db.collection("users").doc(user.uid).set(ownerProfile,{merge:true});
   const seed=platformDefaults();
   const [settingsSnap,plansSnap,yearsSnap]=await Promise.all([
     db.collection("platform").doc("settings").get(),
@@ -1005,11 +1011,8 @@ async function seedPlatformIfEmpty(user,profile){
   if(plansSnap.empty) seed.plans.forEach(p=>{ batch.set(db.collection("plans").doc(p.id),p); writes++; });
   if(yearsSnap.empty) seed.settings.academicYears.forEach(y=>{
     batch.set(db.collection("academicYears").doc(y.id),y); writes++; });
-  if(!profile){
-    batch.set(db.collection("users").doc(user.uid),
-      {email:OWNER_EMAIL,name:"حسين يوسف الشهيب",role:"owner",tenantId:"",studentIds:[]}); writes++;
-  }
   if(writes) await batch.commit();
+  return ownerProfile;
 }
 /* تحميل مقيد بالدور: كل دور يرى نطاقه فقط */
 async function loadCloudScope(ctx){
@@ -3541,11 +3544,12 @@ function applyUser(user){
   if(applyUserPromise) return applyUserPromise;
   applyUserPromise=(async()=>{
     const email=(user.email||"").toLowerCase();
-    let profile=null;
+    let profile=null, profileReadError=null;
     try{ const snap=await db.collection("users").doc(user.uid).get();
-      if(snap.exists) profile=snap.data(); }catch(e){}
+      if(snap.exists) profile=snap.data(); }catch(e){ profileReadError=e; }
     const isOwner=email===OWNER_EMAIL;
-    if(isOwner) await seedPlatformIfEmpty(user,profile);
+    if(isOwner) profile=await seedPlatformIfEmpty(user,profile);
+    else if(profileReadError) throw profileReadError;
     else if(!profile){
       profile=await linkProfileByEvidence(user,email);
       await db.collection("users").doc(user.uid).set(profile);
@@ -3568,7 +3572,15 @@ function applyUser(user){
     render();
   })().catch(e=>{
     cloudSession=false; cloudCtx=null; currentUser=null; role="visitor";
-    alert("تعذر تحميل بيانات حسابك من قاعدة البيانات؛ تحقق من الاتصال، وإن استمرت المشكلة تواصل مع مالك المنصة لمراجعة ربط حسابك بدوره ومشتركه.");
+    const code=(e&&e.code)||"";
+    if(code==="permission-denied"||code==="firestore/permission-denied")
+      alert("دخلت بنجاح، لكن قاعدة البيانات رفضت تحميل بيانات حسابك (permission-denied). هذا يعني غالباً أن قواعد Firestore غير منشورة في مشروع المنصة أو أن ربط حسابك بدوره ناقص؛ أخبر مالك المنصة بهذا الرمز لينشر القواعد ويراجع ملفك في users، ولا تعيد تغيير كلمة المرور فهي سليمة.");
+    else if(code==="unavailable"||code==="firestore/unavailable"||code==="deadline-exceeded")
+      alert("دخلت بنجاح، لكن تعذر الوصول لقاعدة البيانات الآن ("+code+")؛ تحقق من الاتصال ثم أعد تحميل الصفحة وحاول مرة واحدة.");
+    else if(e&&e.message==="unknown-role")
+      alert("دخلت بنجاح، لكن دور حسابك المسجل غير معروف للنظام؛ تواصل مع مالك المنصة لمراجعة ربط حسابك بدوره ومشتركه.");
+    else
+      alert("تعذر تحميل بيانات حسابك من قاعدة البيانات"+(code?" ("+code+")":"")+"؛ تحقق من الاتصال، وإن استمرت المشكلة تواصل مع مالك المنصة لمراجعة ربط حسابك بدوره ومشتركه وأخبره بهذا الرمز.");
     render();
   }).finally(()=>{ applyUserPromise=null; });
   return applyUserPromise;
