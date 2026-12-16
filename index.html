@@ -3493,17 +3493,17 @@ function showLogin(){
   }
   openModal("تسجيل الدخول",`<div class="space-y-4">
     <form onsubmit="doLogin(event)" class="space-y-3">
-      ${field("البريد الإلكتروني","email","","email","required")}
-      ${field("كلمة المرور","password","","password","required")}
+      ${field("البريد الإلكتروني","email","","email","required autocomplete=\"email\"")}
+      ${field("كلمة المرور","password","","password","required autocomplete=\"current-password\"")}
       <button class="btn w-full">دخول</button>
-      <button type="button" class="btn2 w-full" onclick="doReset()">نسيت كلمة المرور</button>
+      <button type="button" class="btn2 w-full" onclick="showPasswordReset(this.closest('form'))">نسيت كلمة المرور؟</button>
       <p id="loginMsg" class="text-sm text-rose-400"></p></form>
     <form onsubmit="doParentSignup(event)" class="space-y-3 border-t pt-3" style="border-color:var(--line)">
       <p class="font-black text-sm">👨‍👩‍👧 ولي أمر جديد؟ أنشئ حسابك</p>
       <p class="text-xs text-slate-400">بياناتك وعنوانك تُحفظ في حسابك مرة واحدة، ثم تختار المدرسة القريبة والشركة التي تخدمها بسعرها الشهري.</p>
       ${field("اسم ولي الأمر","name","","text","required")}
-      ${field("البريد الإلكتروني","email","","email","required")}
-      ${field("كلمة المرور","password","","password","required")}
+      ${field("البريد الإلكتروني","email","","email","required autocomplete=\"email\"")}
+      ${field("كلمة المرور","password","","password","required autocomplete=\"new-password\"")}
       <button class="btn2 w-full">إنشاء حساب ولي أمر</button>
       <p id="signupMsg" class="text-sm text-rose-400"></p></form>
   </div>`);
@@ -3612,10 +3612,89 @@ async function doLogout(){
   selectedAcademicYearId=state.settings.currentAcademicYearId; currentTenantId=null;
   render(); loadVisitorCloud();
 }
-async function doReset(){
-  const email=prompt("أدخل بريدك لإرسال رابط إعادة التعيين:");
-  if(email) { try{ await auth.sendPasswordResetEmail(email); alert("أُرسل رابط إعادة التعيين إن كان البريد مسجلاً."); }
-    catch(e){ alert("تعذر الإرسال."); } }
+/* استعادة كلمة المرور: نافذة مستقلة بلا تبويبات، وتنبيه غير المرغوبة قبل الإرسال وبعده،
+   وإغلاق تلقائي بعد نجاح الطلب. لا يُكشف وجود الحساب من عدمه. */
+function showPasswordReset(loginForm){
+  const typed=loginForm&&loginForm.querySelector('input[name="email"]')
+    ?loginForm.querySelector('input[name="email"]').value.trim():"";
+  openModal("استعادة كلمة المرور",`<form onsubmit="submitPasswordReset(event)" class="space-y-3" novalidate>
+    <p class="text-sm text-slate-300">اكتب بريد حسابك المسجل، وسنرسل إليه رابطاً لتعيين كلمة مرور جديدة.</p>
+    ${field("البريد الإلكتروني","email",typed,"email","required autocomplete=\"email\" dir=\"ltr\"")}
+    <div class="text-sm leading-relaxed rounded-xl border border-amber-400 bg-amber-50 text-amber-900 px-3 py-2">⚠️ تنبيه مهم: رسالة الاستعادة قد تصل إلى «البريد غير المرغوب فيه» أو «العروض الترويجية» لا إلى الوارد. إن وجدتها هناك فاضغط أولاً «الإبلاغ عن رسالة مرغوب فيها» لتفعيل الرابط، ثم اضغط رابط إعادة ضبط كلمة المرور داخلها.</div>
+    <button id="resetSendBtn" class="btn w-full">إرسال رابط الاستعادة</button>
+    <button type="button" class="btn2 w-full" onclick="showLogin()">رجوع لتسجيل الدخول</button>
+    <p id="resetMsg" class="text-sm" role="status"></p></form>`);
+  const input=document.querySelector('#modalBody input[name="email"]');
+  if(input) input.focus();
+}
+async function submitPasswordReset(e){
+  e.preventDefault();
+  const f=new FormData(e.target);
+  const email=String(f.get("email")||"").trim().toLowerCase();
+  const msg=document.getElementById("resetMsg"), btn=document.getElementById("resetSendBtn");
+  const say=(t,ok)=>{ if(msg){ msg.textContent=t; msg.className="text-sm "+(ok?"text-emerald-600 font-bold":"text-rose-500 font-bold"); } };
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)){
+    say("اكتب بريداً إلكترونياً صحيحاً، مثل name@example.com، ثم حاول مرة أخرى."); return; }
+  if(!firebaseReady||!auth){ say("خدمة الحسابات غير متصلة حالياً؛ حاول بعد قليل."); return; }
+  if(btn){ btn.disabled=true; btn.textContent="⏳ جارٍ الإرسال…"; }
+  try{
+    auth.languageCode="ar";
+    await auth.sendPasswordResetEmail(email);
+    say("تم استلام طلبك ✓ إن كان هذا بريد حسابك المسجل فسيصلك رابط الاستعادة خلال دقائق من noreply@"+SMART_BUS_FIREBASE_CONFIG.authDomain+". ابحث في الوارد و«البريد غير المرغوب فيه» و«العروض الترويجية»، وإن وجدتها في غير المرغوبة فاضغط «الإبلاغ عن رسالة مرغوب فيها» أولاً لتفعيل الرابط. سنغلق هذه النافذة الآن.",true);
+    if(btn) btn.textContent="تم الإرسال ✓";
+    setTimeout(closeModal,3500);
+  }catch(err){
+    const code=(err&&err.code)||"";
+    say(code==="auth/too-many-requests"
+      ?"تكررت محاولات الاستعادة كثيراً، فتوقف الإرسال مؤقتاً لحماية حسابك. ابحث أولاً في غير المرغوبة عن رسالة سابقة، وانتظر نحو ساعة ثم حاول مرة واحدة."
+      :code==="auth/network-request-failed"
+      ?"تعذر الاتصال بالشبكة؛ تحقق من الإنترنت ثم حاول مرة واحدة."
+      :"تعذر إرسال طلب الاستعادة الآن؛ تأكد من البريد والاتصال، ثم حاول مرة واحدة بعد قليل.");
+    if(btn){ btn.disabled=false; btn.textContent="إرسال رابط الاستعادة"; }
+  }
+}
+/* رابط الاستعادة إن وُجّه إلى المنصة (mode=resetPassword): لا يُستهلك الرمز عند الفتح
+   حتى لا يحرقه فحص البريد، بل عند ضغط الحفظ فقط. حقول كلمة المرور بعين إظهار/إخفاء. */
+let pendingResetCode="";
+function handlePasswordResetLink(){
+  let q; try{ q=new URLSearchParams(location.search); }catch(e){ return; }
+  if(q.get("mode")!=="resetPassword"||!q.get("oobCode")) return;
+  pendingResetCode=q.get("oobCode");
+  try{ history.replaceState(null,"",location.pathname+location.hash); }catch(e){}
+  openModal("تعيين كلمة مرور جديدة",`<form onsubmit="submitNewPassword(event)" class="space-y-3" novalidate>
+    <p class="text-sm text-slate-300">اختر كلمة مرور جديدة لحسابك (8 أحرف على الأقل)، واضغط العين 👁 إن أردت رؤيتها قبل الحفظ.</p>
+    ${field("كلمة المرور الجديدة","password","","password","required autocomplete=\"new-password\"")}
+    ${field("تأكيد كلمة المرور الجديدة","passwordConfirm","","password","required autocomplete=\"new-password\"")}
+    <button id="newPassBtn" class="btn w-full">حفظ كلمة المرور الجديدة</button>
+    <p id="newPassMsg" class="text-sm" role="status"></p></form>`);
+}
+async function submitNewPassword(e){
+  e.preventDefault();
+  const f=new FormData(e.target);
+  const pass=String(f.get("password")||""), confirm=String(f.get("passwordConfirm")||"");
+  const msg=document.getElementById("newPassMsg"), btn=document.getElementById("newPassBtn");
+  const say=(t,ok)=>{ if(msg){ msg.textContent=t; msg.className="text-sm "+(ok?"text-emerald-600 font-bold":"text-rose-500 font-bold"); } };
+  if(pass.length<8){ say("كلمة المرور قصيرة؛ اجعلها 8 أحرف على الأقل."); return; }
+  if(pass!==confirm){ say("كلمتا المرور غير متطابقتين؛ راجعهما ثم حاول مرة أخرى."); return; }
+  if(!firebaseReady||!auth||!pendingResetCode){ say("رابط الاستعادة غير صالح؛ اطلب رابطاً جديداً من «نسيت كلمة المرور؟»."); return; }
+  if(btn){ btn.disabled=true; btn.textContent="⏳ جارٍ الحفظ…"; }
+  try{
+    auth.languageCode="ar";
+    await auth.verifyPasswordResetCode(pendingResetCode);
+    await auth.confirmPasswordReset(pendingResetCode,pass);
+    pendingResetCode="";
+    say("تم تغيير كلمة المرور ✓ سجّل دخولك الآن بالكلمة الجديدة. سنغلق هذه النافذة.",true);
+    if(btn) btn.textContent="تم الحفظ ✓";
+    setTimeout(()=>{ closeModal(); showLogin(); },2500);
+  }catch(err){
+    const code=(err&&err.code)||"";
+    say(code==="auth/expired-action-code"||code==="auth/invalid-action-code"
+      ?"رابط الاستعادة منتهٍ أو سبق استخدامه؛ اطلب رابطاً جديداً من «نسيت كلمة المرور؟» واضغط أحدث رسالة فقط."
+      :code==="auth/weak-password"
+      ?"كلمة المرور ضعيفة؛ اجعلها 8 أحرف على الأقل واخلط حروفاً وأرقاماً."
+      :"تعذر حفظ كلمة المرور الآن؛ تحقق من الاتصال ثم حاول مرة واحدة.");
+    if(btn){ btn.disabled=false; btn.textContent="حفظ كلمة المرور الجديدة"; }
+  }
 }
 function render(){
   document.getElementById("year").textContent=new Date().getFullYear();
@@ -3638,6 +3717,7 @@ if(auth) auth.onAuthStateChanged(user=>{ if(user) applyUser(user); });
 try{ setTheme(localStorage.getItem("smartBusTheme")||"warm"); }catch(e){ setTheme("warm"); }
 render();
 if(firebaseReady) loadVisitorCloud();
+handlePasswordResetLink();
 </script>
 </body>
 </html>
