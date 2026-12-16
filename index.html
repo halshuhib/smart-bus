@@ -3493,17 +3493,17 @@ function showLogin(){
   }
   openModal("تسجيل الدخول",`<div class="space-y-4">
     <form onsubmit="doLogin(event)" class="space-y-3">
-      ${field("البريد الإلكتروني","email","","email","required autocomplete=\"email\"")}
-      ${field("كلمة المرور","password","","password","required autocomplete=\"current-password\"")}
-      <button class="btn w-full">دخول</button>
+      ${field("البريد الإلكتروني","email","","email","required autocomplete=\"email\" dir=\"ltr\"")}
+      ${field("كلمة المرور","password","","password","required autocomplete=\"current-password\" dir=\"ltr\"")}
+      <button id="loginBtn" class="btn w-full">دخول</button>
       <button type="button" class="btn2 w-full" onclick="showPasswordReset(this.closest('form'))">نسيت كلمة المرور؟</button>
       <p id="loginMsg" class="text-sm text-rose-400"></p></form>
     <form onsubmit="doParentSignup(event)" class="space-y-3 border-t pt-3" style="border-color:var(--line)">
       <p class="font-black text-sm">👨‍👩‍👧 ولي أمر جديد؟ أنشئ حسابك</p>
       <p class="text-xs text-slate-400">بياناتك وعنوانك تُحفظ في حسابك مرة واحدة، ثم تختار المدرسة القريبة والشركة التي تخدمها بسعرها الشهري.</p>
       ${field("اسم ولي الأمر","name","","text","required")}
-      ${field("البريد الإلكتروني","email","","email","required autocomplete=\"email\"")}
-      ${field("كلمة المرور","password","","password","required autocomplete=\"new-password\"")}
+      ${field("البريد الإلكتروني","email","","email","required autocomplete=\"email\" dir=\"ltr\"")}
+      ${field("كلمة المرور","password","","password","required autocomplete=\"new-password\" dir=\"ltr\"")}
       <button class="btn2 w-full">إنشاء حساب ولي أمر</button>
       <p id="signupMsg" class="text-sm text-rose-400"></p></form>
   </div>`);
@@ -3573,11 +3573,49 @@ function applyUser(user){
   }).finally(()=>{ applyUserPromise=null; });
   return applyUserPromise;
 }
-async function doLogin(e){ e.preventDefault(); const f=new FormData(e.target);
-  try{ const cred=await auth.signInWithEmailAndPassword(f.get("email"),f.get("password"));
+/* الدخول: رسالة دقيقة حسب سبب الرفض الفعلي لا رسالة واحدة مضللة؛
+   فحظر المحاولات المتكررة وانقطاع الشبكة والتعبئة التلقائية القديمة
+   ليست خطأ في كلمة المرور، ولكلٍّ طريق إصلاح مختلف. */
+let loginBusy=false;
+async function doLogin(e){ e.preventDefault(); if(loginBusy) return;
+  const f=new FormData(e.target);
+  const email=String(f.get("email")||"").trim().toLowerCase();
+  const password=String(f.get("password")||"");
+  const m=document.getElementById("loginMsg"), btn=document.getElementById("loginBtn");
+  const say=t=>{ if(m){ m.textContent=t; m.className="text-sm text-rose-400 font-bold leading-relaxed"; } };
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)){
+    say("اكتب بريداً إلكترونياً صحيحاً، مثل name@example.com، ثم حاول مرة أخرى."); return; }
+  if(!password){ say("اكتب كلمة المرور ثم اضغط «دخول»."); return; }
+  loginBusy=true;
+  if(btn){ btn.disabled=true; btn.textContent="⏳ جارٍ الدخول…"; }
+  if(m) m.textContent="";
+  try{ const cred=await auth.signInWithEmailAndPassword(email,password);
     closeModal(); await applyUser(cred.user);
-  }catch(err){ const m=document.getElementById("loginMsg");
-    if(m) m.textContent="تعذر الدخول: تحقق من البريد وكلمة المرور."; } }
+  }catch(err){
+    const code=(err&&err.code)||"";
+    if(code==="auth/too-many-requests")
+      say("توقفت محاولات الدخول مؤقتاً لحماية حسابك بعد محاولات متكررة، وكلمة المرور قد تكون صحيحة. انتظر نحو ساعة دون محاولة، ثم ادخل مرة واحدة؛ أو اطلب رابط استعادة جديداً من «نسيت كلمة المرور؟» وافتح أحدث رسالة فقط.");
+    else if(code==="auth/network-request-failed")
+      say("تعذر الاتصال بالشبكة أثناء الدخول؛ تحقق من الإنترنت ثم حاول مرة واحدة.");
+    else if(code==="auth/invalid-email")
+      say("صيغة البريد غير صحيحة؛ راجع البريد حرفاً حرفاً ثم حاول مرة أخرى.");
+    else if(code==="auth/user-disabled")
+      say("هذا الحساب موقوف حالياً؛ تواصل مع مالك المنصة لإعادة تفعيله.");
+    else if(code==="auth/operation-not-allowed"||code==="auth/unauthorized-domain"||
+            code==="auth/api-key-not-valid"||code==="auth/invalid-api-key")
+      say("خدمة الدخول غير مهيأة لهذا النطاق حالياً ("+code+")؛ تواصل مع مالك المنصة لمراجعة إعدادات Firebase.");
+    else if(code==="auth/invalid-credential"||code==="auth/wrong-password"||
+            code==="auth/user-not-found"||code==="auth/invalid-login-credentials")
+      say("البريد أو كلمة المرور غير مطابقة لحساب مسجل. تنبيه: قد يعبّئ جوالك كلمة مرور قديمة تلقائياً؛ امسح حقل كلمة المرور واكتب كلمتك الجديدة يدوياً، واضغط العين 👁 لمراجعتها قبل الدخول، وتأكد أن لغة لوحة المفاتيح إنجليزية.");
+    else
+      say("تعذر الدخول الآن ("+(code||"خطأ غير معروف")+"). تحقق من الاتصال ثم حاول مرة واحدة، وإن تكرر أخبر مالك المنصة بهذا الرمز.");
+    const passInput=e.target.querySelector('input[name="password"]');
+    if(passInput&&(code==="auth/invalid-credential"||code==="auth/wrong-password"||
+       code==="auth/invalid-login-credentials")) passInput.value="";
+  }finally{
+    loginBusy=false;
+    if(btn){ btn.disabled=false; btn.textContent="دخول"; }
+  } }
 async function doParentSignup(e){ e.preventDefault(); const f=new FormData(e.target);
   const name=String(f.get("name")||"").trim(), email=String(f.get("email")||"").trim().toLowerCase();
   try{
