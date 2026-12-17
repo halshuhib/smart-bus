@@ -89,6 +89,7 @@
           <option value="warm">دافئ</option><option value="green">أخضر</option><option value="blue">أزرق</option>
           <option value="purple">بنفسجي</option><option value="dark">داكن</option>
         </select></label>
+      <button id="takPodcastBtn" type="button" class="btn2" style="font-size:1.05rem" aria-haspopup="dialog">▶ تك الخليج — أحدث حلقة</button>
       <button id="authBtn" class="btn" onclick="showLogin()">تسجيل الدخول</button>
     </div>
   </div>
@@ -103,7 +104,7 @@
 </main>
 
 <footer class="max-w-6xl mx-auto px-4 pb-8 text-center text-xs text-slate-500">
-  حافلتي الذكية © <span id="year"></span> — جولة ابنك بأمان واطمئنان. خدمة اشتراكات لإدارة النقل المدرسي. للإعلان في البنر تواصل مع مالك المنصة.
+  حافلتي الذكية © <span id="year"></span> — جولة ابنك بأمان واطمئنان. خدمة اشتراكات لإدارة النقل المدرسي. للإعلان في البنر تواصل مع مالك المنصة. <span id="appVersion">الإصدار 1.0.1</span>
 </footer>
 
 <!-- نافذة عامة -->
@@ -114,6 +115,17 @@
       <button class="btn2 !py-1" onclick="closeModal()">إغلاق</button>
     </div>
     <div id="modalBody"></div>
+  </div>
+</div>
+
+<!-- لوحة بودكاست تك الخليج: معزولة عن الدخول والأدوار -->
+<div id="takPodcastPanel" class="hidden fixed inset-0 bg-black/70 z-50 flex items-start justify-center p-4 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="takPodcastHeading">
+  <div class="card w-full max-w-lg mt-10">
+    <div class="flex items-center justify-between mb-3">
+      <h3 id="takPodcastHeading" class="font-black" style="font-size:1.25rem">▶ تك الخليج — أحدث حلقة</h3>
+      <button id="takPodcastClose" type="button" class="btn2 !py-1">إغلاق ✕</button>
+    </div>
+    <div id="takPodcastBody"></div>
   </div>
 </div>
 
@@ -3768,6 +3780,130 @@ try{ setTheme(localStorage.getItem("smartBusTheme")||"warm"); }catch(e){ setThem
 render();
 if(firebaseReady) loadVisitorCloud();
 handlePasswordResetLink();
+</script>
+
+<script>
+/* بودكاست «تك الخليج» v1.0.1: زر أعلى الصفحة يجلب أحدث حلقة مركزياً عند النقر فقط،
+   دون تشغيل تلقائي ودون أي مساس بالدخول أو أدوار ولي الأمر والسائق.
+   كل نص وارد يُعرض بـ textContent، والروابط بقائمة سماح https فقط. */
+(function(){
+  "use strict";
+  var LATEST_URL = "https://halshuhib.github.io/netguard-pro/podcast/latest.json";
+  var FALLBACK = {
+    title: "دفاع مقيد وثغرة مفتوحة ورقائق عملاقة",
+    date: "2026-12-17",
+    audioUrl: "",
+    instagramUrl: "https://www.instagram.com/reel/DhCaLt6sP-L/",
+    facebookUrl: "https://facebook.com/reel/1493011012938366/"
+  };
+  var btn = document.getElementById("takPodcastBtn");
+  var panel = document.getElementById("takPodcastPanel");
+  var body = document.getElementById("takPodcastBody");
+  var closeBtn = document.getElementById("takPodcastClose");
+  if(!btn || !panel || !body || !closeBtn) return;
+
+  function safeHttps(v, hosts){
+    var u = String(v == null ? "" : v).trim();
+    if(!u || u.length > 2048) return "";
+    try{
+      var x = new URL(u);
+      if(x.protocol !== "https:" || x.username || x.password) return "";
+      if(hosts && hosts.indexOf(x.hostname.toLowerCase()) === -1) return "";
+      return x.href;
+    }catch(e){ return ""; }
+  }
+  function cleanText(v, max){
+    return String(v == null ? "" : v).trim().slice(0, max || 300);
+  }
+  function normalize(raw){
+    var d = (raw && typeof raw === "object") ? (raw.episode || raw.latest || raw) : null;
+    if(!d || typeof d !== "object") return null;
+    var ep = {
+      title: cleanText(d.title || d.name, 300),
+      date: cleanText(d.date || d.publishedAt || d.published_at, 40),
+      audioUrl: safeHttps(d.audioUrl || d.audio_url || d.audio),
+      instagramUrl: safeHttps(d.instagramUrl || d.instagram_url || d.instagram, ["instagram.com","www.instagram.com"]),
+      facebookUrl: safeHttps(d.facebookUrl || d.facebook_url || d.facebook, ["facebook.com","www.facebook.com","m.facebook.com"])
+    };
+    if(!ep.title || (!ep.audioUrl && !ep.instagramUrl && !ep.facebookUrl)) return null;
+    return ep;
+  }
+  function formatDate(v){
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v || "");
+    if(!m) return v || "";
+    try{
+      return new Intl.DateTimeFormat("ar-SA",{year:"numeric",month:"long",day:"numeric",timeZone:"Asia/Riyadh"})
+        .format(new Date(Date.UTC(+m[1], +m[2]-1, +m[3], 12)));
+    }catch(e){ return v; }
+  }
+  function el(tag, text, cls){
+    var n = document.createElement(tag);
+    if(cls) n.className = cls;
+    if(text != null) n.textContent = text;
+    return n;
+  }
+  function socialLink(label, href){
+    var a = el("a", label, "btn2");
+    a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer";
+    a.style.fontSize = "1.05rem"; a.style.display = "inline-block";
+    return a;
+  }
+  function render(ep, notice){
+    body.textContent = "";
+    if(notice){
+      var note = el("p", notice, "text-sm font-bold mb-3");
+      note.setAttribute("role","status");
+      body.appendChild(note);
+    }
+    body.appendChild(el("h4", ep.title, "font-black mb-1")).style.fontSize = "1.2rem";
+    if(ep.date) body.appendChild(el("p", formatDate(ep.date), "text-sm mb-3"));
+    if(ep.audioUrl){
+      var audio = document.createElement("audio");
+      audio.controls = true;
+      audio.preload = "none"; /* لا تشغيل ولا تحميل تلقائي */
+      audio.src = ep.audioUrl;
+      audio.style.width = "100%";
+      body.appendChild(audio);
+    } else {
+      var row = el("div", null, "flex flex-wrap gap-2");
+      if(ep.instagramUrl) row.appendChild(socialLink("📷 شاهدها على إنستغرام", ep.instagramUrl));
+      if(ep.facebookUrl) row.appendChild(socialLink("📘 شاهدها على فيسبوك", ep.facebookUrl));
+      body.appendChild(row);
+    }
+  }
+  function close(){
+    var audio = body.querySelector("audio");
+    if(audio && !audio.paused){ try{ audio.pause(); }catch(e){} }
+    panel.classList.add("hidden");
+    btn.focus();
+  }
+  async function open(){
+    panel.classList.remove("hidden");
+    body.textContent = "";
+    body.appendChild(el("p", "⏳ جارٍ جلب أحدث حلقة…", "font-bold"));
+    closeBtn.focus();
+    try{
+      var ctrl = ("AbortController" in window) ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, 6000) : null;
+      var res = await fetch(LATEST_URL, {cache:"no-cache", signal: ctrl ? ctrl.signal : undefined});
+      if(timer) clearTimeout(timer);
+      if(!res || !res.ok) throw new Error("bad response");
+      var ep = normalize(await res.json());
+      if(!ep) throw new Error("invalid episode");
+      if(!panel.classList.contains("hidden")) render(ep, "");
+    }catch(e){
+      if(!panel.classList.contains("hidden")){
+        render(FALLBACK, "تعذر جلب أحدث حلقة الآن؛ هذه آخر حلقة محفوظة لدينا، ويمكنك مشاهدتها من الروابط التالية:");
+      }
+    }
+  }
+  btn.addEventListener("click", open);
+  closeBtn.addEventListener("click", close);
+  panel.addEventListener("click", function(e){ if(e.target === panel) close(); });
+  document.addEventListener("keydown", function(e){
+    if(e.key === "Escape" && !panel.classList.contains("hidden")) close();
+  });
+})();
 </script>
 </body>
 </html>
